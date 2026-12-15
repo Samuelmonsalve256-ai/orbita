@@ -8,6 +8,7 @@
 //   accion "revisar" : (la llama Supabase Cron cada 5 minutos)
 //        · Resumen del día con todas tus citas, a la hora elegida (por defecto 10:00 a. m.).
 //        · Aviso antes de cada cita (por defecto 30 minutos antes).
+//        · Si una cita terminó hace 1 hora y no la confirmaste: "¿Asististe?".
 //     Cada aviso se envía una sola vez (tabla orb_push_envios).
 //
 // Sin librerías externas: el cifrado de Web Push (RFC 8291) y la firma VAPID
@@ -74,14 +75,14 @@ const lugar = e => [e.place, e.city].filter(Boolean).join(', ');
 export function ajustesAvisos(prefs) {
   const p = prefs || {};
   const [h, m] = String(p.horaResumen || '10:00').split(':').map(Number);
-  return { diario: p.pushDiario !== false, horaMin: (h || 10) * 60 + (m || 0), antes: p.pushAntes !== false, minutos: Number(p.avisoAntes) || 30, nombre: p.nombre || '' };
+  return { diario: p.pushDiario !== false, horaMin: (h || 10) * 60 + (m || 0), antes: p.pushAntes !== false, minutos: Number(p.avisoAntes) || 30, confirmar: p.pushConfirmar !== false, nombre: p.nombre || '' };
 }
 /* Mensaje del resumen diario */
 export function mensajeDiario(eventos, hoy, a) {
-  const deHoy = eventos.filter(e => e.date === hoy && !e.done).sort((x, y) => String(x.time || '').localeCompare(String(y.time || '')));
+  const deHoy = eventos.filter(e => e.date === hoy && !e.done && !e.missed).sort((x, y) => String(x.time || '').localeCompare(String(y.time || '')));
   const saludo = a.nombre ? a.nombre.split(' ')[0] + ', ' : '';
   if (!deHoy.length) {
-    const prox = eventos.filter(e => e.date > hoy && !e.done).sort((x, y) => (x.date + (x.time || '')).localeCompare(y.date + (y.time || '')))[0];
+    const prox = eventos.filter(e => e.date > hoy && !e.done && !e.missed).sort((x, y) => (x.date + (x.time || '')).localeCompare(y.date + (y.time || '')))[0];
     return { title: '☀️ Hoy tienes el día libre', body: saludo + 'no tienes citas hoy.' + (prox ? ' Próxima: ' + prox.title + ' el ' + prox.date.slice(8) + '/' + prox.date.slice(5, 7) + (prox.time ? ' a las ' + hora12(prox.time) : '') : ''), tag: 'cr-diario', url: URL_APP + '#inicio' };
   }
   const lineas = deHoy.slice(0, 6).map(e => (e.time ? hora12(e.time) : 'Todo el día') + ' · ' + e.title + (lugar(e) ? ' (' + lugar(e) + ')' : ''));
@@ -90,8 +91,16 @@ export function mensajeDiario(eventos, hoy, a) {
 }
 /* Citas que empiezan dentro de los próximos "minutos" */
 export function citasProximas(eventos, ahoraMs, minutos) {
-  return eventos.filter(e => e.time && !e.done && /^\d{4}-\d{2}-\d{2}$/.test(e.date)).map(e => ({ e, falta: Math.round((inicioMs(e) - ahoraMs) / 60000) }))
+  return eventos.filter(e => e.time && !e.done && !e.missed && /^\d{4}-\d{2}-\d{2}$/.test(e.date)).map(e => ({ e, falta: Math.round((inicioMs(e) - ahoraMs) / 60000) }))
     .filter(x => x.falta > 0 && x.falta <= minutos);
+}
+/* Citas que terminaron hace más de 1 hora (y menos de 12) sin confirmar */
+export function citasSinConfirmar(eventos, ahoraMs) {
+  return eventos.filter(e => e.time && !e.done && !e.missed && /^\d{4}-\d{2}-\d{2}$/.test(e.date)).filter(e => {
+    const fin = inicioMs(e) + (Number(e.duration) || 60) * 60000; return ahoraMs - fin >= 3600e3 && ahoraMs - fin < 12 * 3600e3; });
+}
+export function mensajeConfirmar(e) {
+  return { title: '🔴 ¿Asististe a ' + e.title + '?', body: 'Era a las ' + hora12(e.time) + (lugar(e) ? ' · ' + lugar(e) : '') + '\nToca para marcar si fuiste o no', tag: 'cr-conf-' + e.id, url: URL_APP + '#inicio' };
 }
 export function mensajeCita(e, falta) {
   return { title: '⏰ En ' + falta + ' min: ' + e.title, body: hora12(e.time) + (lugar(e) ? ' · ' + lugar(e) : '') + (e.contact ? '\nCon: ' + e.contact : '') + '\nToca para ver la cita.', tag: 'cr-cita-' + e.id, url: URL_APP + '#agenda' };
@@ -160,6 +169,10 @@ if (typeof Deno !== 'undefined' && Deno.serve) Deno.serve(async (req) => {
         // Aviso antes de cada cita
         if (a.antes) for (const x of citasProximas(eventos, ahora, a.minutos)) {
           if (await marcar(uid, 'cita-' + x.e.id + '-' + x.e.date + 'T' + x.e.time)) msgs.push(mensajeCita(x.e, x.falta));
+        }
+        // ¿Asististe? (una sola vez por cita)
+        if (a.confirmar) for (const e of citasSinConfirmar(eventos, ahora)) {
+          if (await marcar(uid, 'conf-' + e.id + '-' + e.date + 'T' + e.time)) msgs.push(mensajeConfirmar(e));
         }
         resultado.push({ usuario: uid, mensajes: msgs.length, enviadas: msgs.length ? await enviarAUsuario(uid, msgs, vapid) : 0 });
       }

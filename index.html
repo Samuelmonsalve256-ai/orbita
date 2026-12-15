@@ -2,7 +2,7 @@
 <html lang="es" data-fuente="jakarta">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
 <title>CRONOVA</title>
 <meta name="description" content="CRONOVA · Agenda inteligente: citas, rutas por Colombia y asistente con IA.">
 <meta name="theme-color" content="#f3f5fb">
@@ -30,7 +30,7 @@
 
 <!-- Iconos (se usan con <use href="#i-…">) -->
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
-  <symbol id="logo-w" viewBox="0 0 64 64"><g transform="translate(4.5 0)"><rect x="25" y="8" width="9" height="9" rx="3" fill="#fff"/><rect x="14" y="14" width="9" height="9" rx="3" fill="#fff"/><rect x="8" y="27.5" width="9" height="9" rx="3" fill="#fff"/><rect x="14" y="41" width="9" height="9" rx="3" fill="#fff"/><rect x="25" y="47" width="9" height="9" rx="3" fill="#fff"/><rect x="38" y="47" width="9" height="9" rx="3" fill="#fff" opacity="0.45"/><rect x="38" y="8" width="9" height="9" rx="3" fill="#FFD27A"/></g></symbol>
+  <symbol id="logo-w" viewBox="0 0 64 64"><path d="M47 16.5A22 22 0 1 0 47 47.5" fill="none" stroke="#fff" stroke-width="9" stroke-linecap="round"/><circle cx="49" cy="32" r="5.5" fill="#FFD27A"/></symbol>
 <symbol id="i-inicio" viewBox="0 0 24 24"><rect x="3" y="3" width="7.5" height="9" rx="2.2"/><rect x="13.5" y="3" width="7.5" height="5.5" rx="2.2"/><rect x="13.5" y="11.5" width="7.5" height="9.5" rx="2.2"/><rect x="3" y="15" width="7.5" height="6" rx="2.2"/></symbol>
   <symbol id="i-agenda" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="16.5" rx="3.5"/><path d="M3 9.5h18M8 2.5v4M16 2.5v4"/><circle cx="8" cy="14" r=".6"/><circle cx="12" cy="14" r=".6"/><circle cx="16" cy="14" r=".6"/></symbol>
   <symbol id="i-mapa" viewBox="0 0 24 24"><path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0113 0c0 5.4-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.4"/></symbol>
@@ -84,7 +84,7 @@
 <!-- ===================== INGRESO ===================== -->
 <div class="login" id="login" hidden>
   <form class="login-card" id="loginForm" autocomplete="on">
-    <div class="tile"><svg viewBox="0 0 64 64" aria-hidden="true"><g transform="translate(4.5 0)"><rect class="dsq" style="--i:0" x="25" y="8" width="9" height="9" rx="3" fill="#fff"/><rect class="dsq" style="--i:1" x="14" y="14" width="9" height="9" rx="3" fill="#fff"/><rect class="dsq" style="--i:2" x="8" y="27.5" width="9" height="9" rx="3" fill="#fff"/><rect class="dsq" style="--i:3" x="14" y="41" width="9" height="9" rx="3" fill="#fff"/><rect class="dsq" style="--i:4" x="25" y="47" width="9" height="9" rx="3" fill="#fff"/><rect class="dsq" style="--i:5" x="38" y="47" width="9" height="9" rx="3" fill="#fff" opacity="0.45"/><rect class="dsq" style="--i:6" x="38" y="8" width="9" height="9" rx="3" fill="#FFD27A"/></g></svg></div>
+    <div class="tile"><svg viewBox="0 0 64 64" aria-hidden="true"><path class="c-arc" pathLength="100" d="M47 16.5A22 22 0 1 0 47 47.5" fill="none" stroke="#fff" stroke-width="9" stroke-linecap="round"/><circle class="c-dot" cx="49" cy="32" r="5.5" fill="#FFD27A"/></svg></div>
     <h1>CRONOVA</h1>
     <p class="tagline">Tu tiempo, bajo control.</p>
     <label class="field"><span>Correo</span><input class="in" id="lEmail" type="email" autocomplete="username" required></label>
@@ -105,6 +105,7 @@
   <div class="hdr-r">
     <span class="pill clock-pill"><span class="clock" id="clock">--:--</span></span>
     <button type="button" class="pill" id="syncPill" data-estado="off" title="Toca para sincronizar"><span class="dot"></span><span id="syncTxt">Nube</span></button>
+    <a class="hdr-btn ia-btn" href="#asistente" aria-label="Asistente IA" title="Asistente IA"><svg class="ico"><use href="#i-ia"/></svg></a>
     <button type="button" class="hdr-btn" id="colorBtn" aria-label="Cambiar el color" title="Cambiar el color"><span class="bolita"></span></button>
     <button class="btn primary" id="newBtnTop" type="button"><svg class="ico"><use href="#i-plus"/></svg>Nueva cita</button>
   </div>
@@ -120,8 +121,6 @@
       <a href="#agenda" data-v="agenda"><svg class="ico"><use href="#i-agenda"/></svg>Agenda</a>
       <a href="#asistente" data-v="asistente"><svg class="ico"><use href="#i-ia"/></svg>Asistente IA</a>
       <div class="nav-label">Herramientas</div>
-      <a href="#llamadas" data-v="llamadas"><svg class="ico"><use href="#i-llamada"/></svg>Llamadas<span class="badge" id="badgeCalls" style="--c:var(--t-llamada)" hidden></span></a>
-      <a href="#correo" data-v="correo"><svg class="ico"><use href="#i-correo"/></svg>Correo<span class="badge" id="badgeMail" hidden></span></a>
       <a href="#mapa" data-v="mapa"><svg class="ico"><use href="#i-mapa"/></svg>Mapa y rutas</a>
       <div class="nav-label">Sistema</div>
       <a href="#ajustes" data-v="ajustes"><svg class="ico"><use href="#i-ajustes"/></svg>Ajustes</a>
@@ -134,23 +133,15 @@
   <main class="views" id="views">
     <!-- INICIO -->
     <section class="view" id="v-inicio">
-      <div class="page-title"><span class="tile"><svg class="ico"><use href="#i-inicio"/></svg></span><div><h1 id="homeTitle">Hoy</h1><div class="sub" id="homeSub"></div></div></div>
+      <div class="hero" id="hero"></div>
+      <div id="confirmBox"></div>
       <div class="week-strip" id="weekStrip"></div>
       <div class="banners" id="banners"></div>
-      <div class="grid g4" id="kpis"></div>
       <div class="grid g2">
         <div class="card next" id="nextCard"></div>
         <div class="card"><div class="card-h"><div class="sec-t">Agenda de hoy</div><span class="meta" id="todayCount"></span></div><div class="tl" id="todayTl"></div></div>
       </div>
-      <div class="grid g2">
-        <div class="card"><div class="card-h"><div class="sec-t">Próximos 7 días</div><a class="btn sm ghost" href="#agenda">Ver agenda</a></div><div class="tl" id="weekTl"></div></div>
-        <div class="card">
-          <div class="card-h"><div class="sec-t">Resumen de la mañana</div>
-            <div style="display:flex;gap:6px"><button class="btn sm ghost" id="speakBrief" hidden><svg class="ico"><use href="#i-sonido"/></svg>Escuchar</button><button class="btn sm primary" id="genBrief"><svg class="ico"><use href="#i-ia"/></svg>Generar</button></div>
-          </div>
-          <div class="brief" id="brief"></div>
-        </div>
-      </div>
+      <div class="card"><div class="card-h"><div class="sec-t">Próximos días</div><a class="btn sm ghost" href="#agenda">Ver agenda</a></div><div class="tl" id="weekTl"></div></div>
     </section>
 
     <!-- AGENDA -->
@@ -208,45 +199,6 @@
       </div>
     </section>
 
-    <!-- LLAMADAS -->
-    <section class="view" id="v-llamadas" hidden>
-      <div class="page-title"><span class="tile"><svg class="ico"><use href="#i-llamada"/></svg></span><div><h1>Llamadas</h1><div class="sub">La IA te prepara el guion para pedir citas.</div></div></div>
-      <div class="grid g-side">
-        <div class="card">
-          <div class="card-h"><div class="sec-t">Nueva llamada</div></div>
-          <form id="callForm" autocomplete="off" style="display:flex;flex-direction:column;gap:12px">
-            <label class="field"><span>A quién llamar</span><input class="in" id="cName" required placeholder="Consultorio Dra. Pérez"></label>
-            <label class="field"><span>Teléfono</span><input class="in" id="cPhone" required placeholder="+57 300 000 0000" inputmode="tel"></label>
-            <label class="field"><span>Para qué</span><input class="in" id="cGoal" required placeholder="Agendar control de ortodoncia"></label>
-            <label class="field"><span>Cuándo te sirve</span><input class="in" id="cWindow" placeholder="Martes o jueves en la tarde"></label>
-            <div class="field"><span>Lugar de la cita</span><div class="combo" id="cMuniBox"><input class="in" id="cMuni" placeholder="Municipio, pueblo o vereda" autocomplete="off"></div></div>
-            <button class="btn primary" type="submit"><svg class="ico"><use href="#i-ia"/></svg>Preparar llamada</button>
-          </form>
-          <p class="note" style="margin:14px 0 0">La IA revisa tus espacios libres y escribe el guion. Tú llamas, registras el resultado y la cita entra sola a la agenda.</p>
-        </div>
-        <div class="card"><div class="card-h"><div class="sec-t">Cola de llamadas</div><span class="meta" id="callCount"></span></div><div class="ev-list" id="calls"></div></div>
-      </div>
-    </section>
-
-    <!-- CORREO -->
-    <section class="view" id="v-correo" hidden>
-      <div class="page-title"><span class="tile"><svg class="ico"><use href="#i-correo"/></svg></span><div><h1>Correo</h1><div class="sub">Pega un correo y la IA encuentra fechas y compromisos.</div></div>
-        <div class="r"><button class="btn primary" id="mailScan"><svg class="ico"><use href="#i-ia"/></svg>Buscar compromisos</button></div></div>
-      <div class="grid g-side">
-        <div class="card">
-          <div class="card-h"><div class="sec-t">Agregar un correo</div></div>
-          <form id="mailForm" autocomplete="off" style="display:flex;flex-direction:column;gap:12px">
-            <label class="field"><span>De</span><input class="in" id="mFrom" required placeholder="banco@…, jefe@…"></label>
-            <label class="field"><span>Asunto</span><input class="in" id="mSubj" required></label>
-            <label class="field"><span>Contenido</span><textarea class="in" id="mBody" rows="5" placeholder="Pega aquí el texto del correo"></textarea></label>
-            <button class="btn" type="submit"><svg class="ico"><use href="#i-plus"/></svg>Guardar en la bandeja</button>
-          </form>
-          <div id="found" class="ev-list" style="margin-top:16px"></div>
-        </div>
-        <div class="card"><div class="card-h"><div class="sec-t">Bandeja</div><span class="meta" id="mailCount"></span></div><div id="mails"></div></div>
-      </div>
-    </section>
-
     <!-- AJUSTES -->
     <section class="view" id="v-ajustes" hidden>
       <div class="page-title"><span class="tile"><svg class="ico"><use href="#i-ajustes"/></svg></span><div><h1>Ajustes</h1><div class="sub">Tu perfil, tu casa y cómo se ve CRONOVA.</div></div></div>
@@ -258,7 +210,6 @@
           <a href="#ajustes" data-sec="s-sonido"><svg class="ico"><use href="#i-sonido"/></svg>Sonidos y animación</a>
           <a href="#ajustes" data-sec="s-avisos"><svg class="ico"><use href="#i-campana"/></svg>Notificaciones</a>
           <a href="#ajustes" data-sec="s-nube"><svg class="ico"><use href="#i-nube"/></svg>Nube</a>
-          <a href="#ajustes" data-sec="s-correo"><svg class="ico"><use href="#i-correo"/></svg>Correo</a>
           <a href="#ajustes" data-sec="s-ia"><svg class="ico"><use href="#i-chip"/></svg>Inteligencia artificial</a>
           <a href="#ajustes" data-sec="s-sistema"><svg class="ico"><use href="#i-info"/></svg>Sistema</a>
         </nav>
@@ -273,8 +224,8 @@
   <a href="#inicio" data-v="inicio"><svg class="ico"><use href="#i-inicio"/></svg>Inicio</a>
   <a href="#agenda" data-v="agenda"><svg class="ico"><use href="#i-agenda"/></svg>Agenda</a>
   <button type="button" class="fab" id="newBtnTab" aria-label="Nueva cita"><svg class="ico"><use href="#i-plus"/></svg></button>
-  <a href="#asistente" data-v="asistente"><svg class="ico"><use href="#i-ia"/></svg>Asistente</a>
-  <button type="button" id="moreBtn" data-v="mas"><svg class="ico"><use href="#i-mas"/></svg>Más</button>
+  <a href="#mapa" data-v="mapa"><svg class="ico"><use href="#i-mapa"/></svg>Mapa</a>
+  <a href="#ajustes" data-v="ajustes"><svg class="ico"><use href="#i-ajustes"/></svg>Ajustes</a>
 </nav>
 
 <div id="sheetRoot"></div>

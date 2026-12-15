@@ -113,20 +113,24 @@ const Sfx = (() => {
 document.addEventListener("pointerdown", () => Sfx.unlock(), { once: true });
 
 /* ───────────────────────── Avisos y hojas ───────────────────────── */
-function toast(msg, kind, sound) {
+function toast(msg, kind, sound, action) {
   const t = document.createElement("div"); t.className = "toast " + (kind || "");
   const icon = kind === "ok" ? "check" : kind === "bad" ? "alerta" : kind === "warn" ? "campana" : "info";
-  t.innerHTML = `<span class="ti">${ico(icon)}</span><div style="flex:1;min-width:0">${esc(msg)}</div>`;
-  $("#toasts").appendChild(t);
+  t.innerHTML = `<span class="ti">${ico(icon)}</span><div class="tx">${esc(msg)}</div>${action ? `<button type="button" class="t-act">${esc(action.label)}</button>` : ""}`;
+  const box = $("#toasts"); while (box.children.length > 2) box.firstChild.remove();
+  box.appendChild(t);
   if (sound) Sfx.play(sound);
-  setTimeout(() => { t.classList.add("out"); setTimeout(() => t.remove(), 180); }, kind === "bad" || kind === "warn" ? 6500 : 3600);
+  const close = () => { if (!t.isConnected) return; t.classList.add("out"); setTimeout(() => t.remove(), 180); };
+  if (action) t.querySelector(".t-act").addEventListener("click", () => { action.fn(); close(); Sfx.play("toque"); });
+  setTimeout(close, action ? 6500 : kind === "bad" || kind === "warn" ? 5500 : 3400);
+  return close;
 }
 let sheetClose = null;
 function openSheet(html, opts = {}) {
   closeSheet(true);
   const ov = document.createElement("div"); ov.className = "sheet-ov";
   ov.innerHTML = `<div class="sheet" role="dialog" aria-modal="true" aria-label="${esc(opts.label || "Ventana")}"><div class="grab"></div>${html}</div>`;
-  $("#sheetRoot").appendChild(ov); Sfx.play("abrir");
+  $("#sheetRoot").appendChild(ov); document.body.classList.add("noscroll"); Sfx.play("abrir");
   const sh = ov.querySelector(".sheet");
   ov.addEventListener("pointerdown", e => { if (e.target === ov) closeSheet(); });
   const onKey = e => { if (e.key === "Escape") closeSheet(); };
@@ -137,7 +141,7 @@ function openSheet(html, opts = {}) {
   return sh;
 }
 function closeSheet(instant) {
-  const ov = $("#sheetRoot .sheet-ov"); if (!ov) return;
+  const ov = $("#sheetRoot .sheet-ov"); if (!ov) return; document.body.classList.remove("noscroll");
   if (sheetClose) { const f = sheetClose; sheetClose = null; f(); }
   if (instant) { ov.remove(); return; }
   ov.classList.add("out"); setTimeout(() => ov.remove(), 170);
@@ -280,22 +284,37 @@ const tripText = r => !r ? "" : r.src === "local" ? "Mismo lugar" : r.src === "v
 /* ───────────────────────── Nube (Supabase) ───────────────────────── */
 const SUPA_URL = "https://llyovzgwdqoeunvyczcy.supabase.co";
 const SUPA_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImxseW92emd3ZHFvZXVudnljemN5Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTA0MzUzNjcsImV4cCI6MjEwNjAxMTM2N30.g1DgUdTGPHDz8HEI1Kgv4SOJ13zyOwOfcAp8Ak2BRGQ";
-const S = { events: [], emails: [], calls: [], mode: "local", prefsNube: null };
-const COLLS = ["events", "emails", "calls"];
+const S = { events: [], mode: "local", prefsNube: null };
+const COLLS = ["events"];
 let supa = null, session = null, channel = null;
 const LKEY = "orbita.cache.v1", QKEY = "orbita.pendientes.v1";   // mismas llaves que la versión anterior: no se pierde nada
 function loadLocal() { const j = lsGet(LKEY, null); if (j) COLLS.forEach(c => S[c] = j[c] || []); }
-function saveLocal() { lsSet(LKEY, { events: S.events, emails: S.emails, calls: S.calls }); }
+function saveLocal() { lsSet(LKEY, { events: S.events }); }
 let queue = lsGet(QKEY, {});
 function saveQueue() { lsSet(QKEY, queue); }
 let flushing = false;
+const UNDO_MS = 6000;
 async function flush() {
   if (!supa || !session || flushing) return;
-  const rows = Object.values(queue); if (!rows.length) return;
+  const all = Object.values(queue); if (!all.length) return;
   flushing = true;
   try {
-    const { error } = await supa.from("orb_items").upsert(rows, { onConflict: "user_id,coleccion,id" });
-    if (!error) { rows.forEach(r => { const k = r.coleccion + "/" + r.id; if (queue[k] === r) delete queue[k]; }); saveQueue(); } else console.warn(error);
+    const rows = all.filter(r => !r.op);
+    if (rows.length) {
+      const { error } = await supa.from("orb_items").upsert(rows, { onConflict: "user_id,coleccion,id" });
+      if (!error) { rows.forEach(r => { const k = r.coleccion + "/" + r.id; if (queue[k] === r) delete queue[k]; }); } else console.warn(error);
+    }
+    // Borrado de verdad (después de los segundos para deshacer)
+    for (const d of all.filter(r => r.op === "del" && Date.now() - r.at >= UNDO_MS)) {
+      const k = d.coleccion + "/" + d.id;
+      const { data, error } = await supa.from("orb_items").delete().eq("coleccion", d.coleccion).eq("id", d.id).select("id");
+      if (error || !data || !data.length) {
+        // Sin permiso de borrar todavía (falta 04_cronova_borrar.sql): se oculta en la nube para que no vuelva a aparecer
+        await supa.from("orb_items").upsert([{ coleccion: d.coleccion, id: d.id, data: d.data || {}, deleted_at: new Date().toISOString() }], { onConflict: "user_id,coleccion,id" });
+      }
+      if (queue[k] === d) delete queue[k];
+    }
+    saveQueue();
   } catch (e) { console.warn(e); }
   flushing = false; setSync();
 }
@@ -305,10 +324,21 @@ function rowFor(coll, item, deleted) { const { id, ...data } = item; return { co
 function invalidateMonths(coll) { if (coll === "events") { monthKm = {}; monthWarn = {}; } }
 async function addDoc(coll, data) { invalidateMonths(coll); const id = uid(); const item = { id, ...data, createdAt: Date.now() }; S[coll].push(item); saveLocal(); renderAll(); await push(rowFor(coll, item)); return id; }
 async function updDoc(coll, id, patch) { invalidateMonths(coll); const it = S[coll].find(x => x.id === id); if (!it) return; Object.assign(it, patch); saveLocal(); renderAll(); await push(rowFor(coll, it)); }
-async function delDoc(coll, id) { invalidateMonths(coll); const it = S[coll].find(x => x.id === id); if (!it) return; S[coll] = S[coll].filter(x => x.id !== id); saveLocal(); renderAll(); await push(rowFor(coll, it, true)); }
+async function delDoc(coll, id) {
+  invalidateMonths(coll); const it = S[coll].find(x => x.id === id); if (!it) return;
+  S[coll] = S[coll].filter(x => x.id !== id); saveLocal(); renderAll();
+  const { id: _i, ...data } = it; const op = { op: "del", coleccion: coll, id, at: Date.now(), data };
+  queue[coll + "/" + id] = op; saveQueue(); setSync();
+  toast("Cita eliminada: " + it.title, "", "borrar", { label: "Deshacer", fn: () => {
+    if (queue[coll + "/" + id] === op) delete queue[coll + "/" + id];
+    S[coll].push(it); saveLocal(); queue[coll + "/" + id] = rowFor(coll, it); saveQueue(); renderAll(); flush();
+  } });
+  setTimeout(flush, UNDO_MS + 300);
+}
 function applyRow(r) {
   if (r.coleccion === "config") { if (r.id === "prefs" && r.data && !r.deleted_at) { PREFS = Object.assign({}, DEF_PREFS, PREFS, r.data); lsSet("cronova.prefs", PREFS); applyPrefs(); } return; }
   const c = r.coleccion; if (!S[c] || queue[c + "/" + r.id]) return;
+  if (r.__borrado) { const j = S[c].findIndex(x => x.id === r.id); if (j >= 0) S[c].splice(j, 1); return; }
   const i = S[c].findIndex(x => x.id === r.id);
   if (r.deleted_at) { if (i >= 0) S[c].splice(i, 1); return; }
   const it = { id: r.id, ...r.data }; if (i >= 0) S[c][i] = it; else S[c].push(it);
@@ -324,12 +354,10 @@ function setSync() {
   const p = $("#syncPill"); p.dataset.estado = online ? (n ? "pend" : "ok") : "off";
   $("#syncTxt").textContent = online ? (n ? n + " por subir" : "Guardado en la nube") : "Sin conexión";
   $("#userEmail").textContent = session && session.user ? session.user.email : "";
-  const rc = S.calls.filter(c => c.status === "ready").length, um = S.emails.filter(m => !m.read).length;
-  $("#badgeCalls").hidden = !rc; $("#badgeCalls").textContent = rc; $("#badgeMail").hidden = !um; $("#badgeMail").textContent = um;
 }
 let gotPrefs = false;
 async function loadAll() {
-  const out = { events: [], emails: [], calls: [] }; let from = 0;
+  const out = { events: [] }; let from = 0;
   for (;;) {
     const { data, error } = await supa.from("orb_items").select("coleccion,id,data,deleted_at").is("deleted_at", null).range(from, from + 999);
     if (error) throw error;
@@ -338,7 +366,7 @@ async function loadAll() {
   }
   COLLS.forEach(c => S[c] = out[c]);
   Object.values(queue).forEach(r => { const c = r.coleccion; if (!S[c]) return; const i = S[c].findIndex(x => x.id === r.id);
-    if (r.deleted_at) { if (i >= 0) S[c].splice(i, 1); return; } const it = { id: r.id, ...r.data }; if (i >= 0) S[c][i] = it; else S[c].push(it); });
+    if (r.op === "del" || r.deleted_at) { if (i >= 0) S[c].splice(i, 1); return; } const it = { id: r.id, ...r.data }; if (i >= 0) S[c][i] = it; else S[c].push(it); });
 }
 async function onLogin(s) {
   session = s; $("#login").hidden = true;
@@ -347,7 +375,8 @@ async function onLogin(s) {
   renderAll();
   if (channel) supa.removeChannel(channel);
   channel = supa.channel("cronova-" + s.user.id)
-    .on("postgres_changes", { event: "*", schema: "public", table: "orb_items", filter: "user_id=eq." + s.user.id }, p => { if (p.new && p.new.coleccion) { applyRow(p.new); saveLocal(); renderAll(); } })
+    .on("postgres_changes", { event: "*", schema: "public", table: "orb_items", filter: "user_id=eq." + s.user.id }, p => { if (p.eventType === "DELETE" && p.old && p.old.id) { applyRow({ ...p.old, coleccion: p.old.coleccion || "events", __borrado: true }); saveLocal(); renderAll(); return; }
+      if (p.new && p.new.coleccion) { applyRow(p.new); saveLocal(); renderAll(); } })
     .subscribe();
 }
 function showLogin() { session = null; S.mode = "local"; $("#login").hidden = false; setSync(); }
@@ -368,7 +397,7 @@ async function initStore() {
 }
 
 /* ───────────────────────── Navegación y barra superior ───────────────────────── */
-const VIEWS = ["inicio", "agenda", "mapa", "asistente", "llamadas", "correo", "ajustes"];
+const VIEWS = ["inicio", "agenda", "mapa", "asistente", "ajustes"];
 let current = "inicio";
 function route() {
   const h = (location.hash || "").slice(1); const prev = current;
@@ -393,22 +422,11 @@ function tickClock() {
 setInterval(tickClock, 1000);
 $("#newBtnTop").addEventListener("click", () => openEventSheet());
 $("#newBtnTab").addEventListener("click", () => openEventSheet());
-$("#moreBtn").addEventListener("click", () => {
-  const sh = openSheet(`<div class="sheet-h"><h2>Más</h2><button class="icon-btn" data-close aria-label="Cerrar">${ico("x")}</button></div>
-    <div class="more-grid">
-      <a href="#llamadas">${ico("llamada")}Llamadas<span>Guiones con IA</span></a>
-      <a href="#correo">${ico("correo")}Correo<span>Compromisos en tu bandeja</span></a>
-      <a href="#mapa">${ico("mapa")}Mapa y rutas<span>Km y tiempos del mes</span></a>
-      <a href="#ajustes">${ico("ajustes")}Ajustes<span>Color, casa, sonidos</span></a>
-    </div>`, { label: "Más opciones" });
-  sh.querySelectorAll("a").forEach(a => a.addEventListener("click", () => closeSheet(true)));
-});
 
 /* ───────────────────────── Selectores ───────────────────────── */
 const sorted = () => [...S.events].sort((a, b) => evStart(a) - evStart(b));
 const onDay = ds => sorted().filter(e => e.date === ds);
 const typeC = t => "c-" + (TYPES[t] ? t : "cita");
-const isEx = e => !!e.example;
 function findClash(d, skipId) {
   if (!d.time || !d.date) return null; const s = evStart(d), e = new Date(s.getTime() + (Number(d.duration) || 60) * 6e4);
   return S.events.find(x => x.id !== skipId && x.date === d.date && x.time && evStart(x) < e && evEnd(x) > s) || null;
@@ -419,48 +437,88 @@ function prevLocated(d, skipId) {   // lugar desde donde llegas a esta cita: la 
   return prev ? { loc: evLoc(prev), ev: prev } : { loc: homeLoc(), ev: null };
 }
 
+/* ───────────────────────── Estado de cada cita ─────────────────────────
+   ok: cumplida · no: no asistió · pend: ya pasó y no la has confirmado · fut: por venir */
+const stOf = e => e.done ? "ok" : e.missed ? "no" : evEnd(e) < NOW() ? "pend" : "fut";
+const ST_LABEL = { ok: "Cumplida", no: "No asististe", pend: "Sin confirmar" };
+const ST_COLOR = { ok: "var(--ok)", no: "var(--bad)", pend: "var(--bad)" };
+const stBadge = e => { const s = stOf(e); return ST_LABEL[s] ? `<span class="badge st-${s}" style="--c:${ST_COLOR[s]}"><i></i>${ST_LABEL[s]}</span>` : ""; };
+const pendientes = () => sorted().filter(e => stOf(e) === "pend" && NOW() - evStart(e) < 21 * 864e5);
+function monthStats(y, m) {
+  const ev = S.events.filter(e => { const d = parseYmd(e.date); return d.getFullYear() === y && d.getMonth() === m; });
+  const c = { total: ev.length, ok: 0, no: 0, pend: 0, fut: 0 }; ev.forEach(e => c[stOf(e)]++); return c;
+}
+function markDone(id) {
+  const e = S.events.find(x => x.id === id); if (!e) return;
+  updDoc("events", id, { done: true, missed: false }); celebrate(e);
+}
+function markMissed(id) {
+  const e = S.events.find(x => x.id === id); if (!e) return;
+  updDoc("events", id, { done: false, missed: true });
+  toast(`Marcada como no asistida: ${e.title}`, "bad", "borrar", { label: "Deshacer", fn: () => updDoc("events", id, { missed: false }) });
+}
+function markPending(id) { updDoc("events", id, { done: false, missed: false }); Sfx.play("toque"); }
+
+/* Felicitación al cumplir */
+function celebrate(e) {
+  const old = $(".celebrate"); if (old) old.remove();
+  const n = NOW(), st = monthStats(n.getFullYear(), n.getMonth());
+  const closed = st.ok + st.no, pct = closed ? Math.round(st.ok / closed * 100) : 100;
+  const el = document.createElement("div"); el.className = "celebrate"; el.setAttribute("role", "status");
+  el.innerHTML = `<div class="cel-card"><div class="cel-burst">${reduceMotion() ? "" : Array.from({ length: 14 }, (_, i) => `<i style="--a:${i * (360 / 14)}deg;--d:${60 + (i % 3) * 18}px;--k:${i % 4}"></i>`).join("")}</div>
+    <svg class="cel-check" viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="28" pathLength="100"/><path d="M20 33l8 8 16-17" pathLength="100"/></svg>
+    <div class="cel-t">¡Cumpliste, ${esc((PREFS.nombre || "").split(" ")[0] || "bien hecho")}!</div>
+    <div class="cel-ev">${esc(e.title)}</div>
+    <div class="cel-stats"><div class="mix cel-mix"><i style="--c:var(--ok);flex-grow:${st.ok || 0.001}"></i><i style="--c:var(--bad);flex-grow:${st.no || 0.001}"></i><i style="--c:var(--border2);flex-grow:${st.pend + st.fut || 0.001}"></i></div>
+      <span>Este mes llevas <b>${st.ok}</b> ${st.ok === 1 ? "compromiso cumplido" : "compromisos cumplidos"}${closed ? ` · <b>${pct}%</b> de asistencia` : ""}</span></div>
+    <button class="btn primary block" type="button">Seguir</button></div>`;
+  document.body.appendChild(el); Sfx.play("completar");
+  const close = () => { if (!el.isConnected) return; el.classList.add("out"); setTimeout(() => el.remove(), 220); };
+  el.addEventListener("click", close); setTimeout(close, 4200);
+}
+
 /* ───────────────────────── INICIO ───────────────────────── */
 let nextEv = null, nextTrip = null, nextTripFor = "";
 const cap1 = s => s ? s[0].toUpperCase() + s.slice(1) : s;
 function renderInicio() {
-  const now = NOW(); const all = sorted(); const y = now.getFullYear();
-  $("#homeTitle").textContent = cap1(fmtDay(now));
-  const pct = dayOfYear() / daysInYear(y);
-  $("#homeSub").innerHTML = `Quedan <b style="color:var(--text)">${daysLeftYear()} días</b> de ${y} <div class="progress" style="width:min(260px,60vw);margin-top:6px"><i style="width:${(pct * 100).toFixed(1)}%"></i></div>`;
-  const up = all.filter(e => !e.done && evEnd(e) >= now);
+  const now = NOW(); const all = sorted(); const y = now.getFullYear(), mo = now.getMonth(); const t = TODAY();
+  const tdy = onDay(t); const up = all.filter(e => !e.done && !e.missed && evEnd(e) >= now);
   nextEv = up[0] || null;
-  // Avisos importantes arriba (solo si hay)
-  const bn = [];
-  up.filter(e => evStart(e) - now < 2 * 36e5 && evStart(e) > now).forEach(e => bn.push(["red", "alerta", `En ${fmtDur((evStart(e) - now) / 6e4)}: ${e.title}`]));
-  all.filter(e => !e.done && evEnd(e) < new Date(now - 30 * 6e4) && now - evStart(e) < 7 * 864e5).slice(0, 2).forEach(e => bn.push(["", "info", `¿Asististe a "${e.title}"?`, e.id]));
-  (monthWarn[y + "-" + now.getMonth()] || []).slice(0, 2).forEach(w => bn.push(["red", "carro", w]));
-  const readyCalls = S.calls.filter(c => c.status === "ready").length;
-  if (readyCalls) bn.push(["blue", "llamada", readyCalls === 1 ? "Tienes 1 llamada lista para hacer" : `Tienes ${readyCalls} llamadas listas para hacer`, null, "#llamadas"]);
-  $("#banners").innerHTML = bn.map(b => `<div class="banner ${b[0]}">${ico(b[1])}<div class="x">${esc(b[2])}</div>${b[3] ? `<button class="btn sm" data-done="${esc(b[3])}">Sí, asistí</button>` : ""}${b[4] ? `<a class="btn sm" href="${b[4]}">Ver</a>` : ""}</div>`).join("");
+  // Encabezado: el día y una frase con lo importante
+  const restantes = tdy.filter(e => !e.done && !e.missed && evEnd(e) >= now);
+  const sinConf = tdy.filter(e => stOf(e) === "pend").length;
+  const frase = !tdy.length ? "Hoy no tienes compromisos." : !restantes.length ? (sinConf ? `Tu agenda de hoy ya pasó. Te ${sinConf === 1 ? "falta confirmar 1 cita" : "faltan confirmar " + sinConf + " citas"}.` : `Terminaste tu agenda de hoy: ${tdy.filter(e => e.done).length} de ${tdy.length} cumplidos.`)
+    : `Te ${restantes.length === 1 ? "queda" : "quedan"} <b>${restantes.length}</b> ${restantes.length === 1 ? "compromiso" : "compromisos"} hoy. El próximo: <b>${esc(restantes[0].title)}</b>${restantes[0].time ? " a las " + fmtTime(restantes[0].time) : ""}.`;
+  const ms = monthStats(y, mo); const closed = ms.ok + ms.no;
+  $("#hero").innerHTML = `<div class="hero-l"><div class="hero-date">${esc(cap1(fmtDay(now)))}</div><h1>${greetWord(now)}, ${esc((PREFS.nombre || "").split(" ")[0] || "")}</h1><p>${frase}</p></div>
+    <a class="hero-r card" href="#agenda" aria-label="Resumen del mes"><div class="hr-t">${cap1(MONTHS[mo])}</div>
+      <div class="hr-nums"><span><b style="color:var(--ok)">${ms.ok}</b>cumplidos</span><span><b style="color:var(--bad)">${ms.no}</b>no asistidos</span><span><b>${ms.fut + ms.pend}</b>pendientes</span></div>
+      <div class="mix">${ms.total ? `<i style="--c:var(--ok);flex-grow:${ms.ok}"></i><i style="--c:var(--bad);flex-grow:${ms.no}"></i><i style="--c:var(--bad);opacity:.45;flex-grow:${ms.pend}"></i><i style="--c:var(--border2);flex-grow:${ms.fut}"></i>` : ""}</div>
+      <div class="hr-s">${closed ? `${Math.round(ms.ok / closed * 100)}% de asistencia este mes` : "Aún no hay citas cerradas este mes"}</div></a>`;
+  // Citas sin confirmar (en rojo)
+  const pend = pendientes();
+  $("#confirmBox").innerHTML = pend.length ? `<div class="confirm card"><div class="cf-h">${ico("alerta")}<div><b>${pend.length === 1 ? "1 cita sin confirmar" : pend.length + " citas sin confirmar"}</b><span>Ya pasaron. Dime si asististe para llevar tu registro al día.</span></div></div>
+    ${pend.slice(0, 4).map(e => `<div class="cf-row"><div class="cf-ev" data-open="${esc(e.id)}"><b>${esc(e.title)}</b><span>${esc(cap1(relDayPast(e.date)))} · ${fmtTime(e.time)}</span></div><div class="cf-act"><button class="btn sm ok" data-done="${esc(e.id)}">${ico("check")}Sí asistí</button><button class="btn sm danger" data-missed="${esc(e.id)}">${ico("x")}No asistí</button></div></div>`).join("")}
+    ${pend.length > 4 ? `<a class="btn sm ghost" href="#agenda">Ver las ${pend.length - 4} restantes</a>` : ""}</div>` : "";
   // Tu semana
-  const t = TODAY();
-  $("#weekStrip").innerHTML = Array.from({ length: 7 }, (_, i) => { const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + i); const ds = ymd(d); const ev = onDay(ds);
-    return `<button type="button" class="ws ${i === 0 ? "today" : ""}" data-goday="${ds}" aria-label="${esc(fmtDay(d))}: ${ev.length} eventos"><span class="wd">${i === 0 ? "Hoy" : DOWS[(d.getDay() + 6) % 7]}</span><span class="wn">${d.getDate()}</span><span class="dots">${ev.slice(0, 4).map(e => `<i style="--c:var(--t-${TYPES[e.type] ? e.type : "cita"})"></i>`).join("")}</span><span class="cnt">${ev.length ? ev.length + (ev.length === 1 ? " evento" : " eventos") : "libre"}</span></button>`; }).join("");
-  // Indicadores
-  const wEnd = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 7);
-  const nHoy = onDay(t).filter(e => !e.done).length, nSem = all.filter(e => e.date >= t && evStart(e) < wEnd).length;
-  const K = [["k-azul", "agenda", nHoy, "Hoy", nHoy ? "por cumplir" : "día libre", "#agenda"], ["k-morado", "reloj", nSem, "Próximos 7 días", "compromisos", "#agenda"],
-    ["k-naranja", "campana", up.length, "Pendientes", "de hoy en adelante", "#agenda"], ["k-verde", "llamada", readyCalls, "Llamadas", "por hacer", "#llamadas"]];
-  $("#kpis").innerHTML = K.map(k => `<a class="card kpi ${k[0]} ${k[2] ? "" : "cero"}" href="${k[5]}"><span class="k-ico">${ico(k[1])}</span><span class="k-num">${k[2]}</span><span class="k-lbl">${k[3]}</span><span class="k-sub">${k[4]}</span></a>`).join("");
+  $("#weekStrip").innerHTML = Array.from({ length: 7 }, (_, i) => { const d = new Date(y, mo, now.getDate() + i); const ds = ymd(d); const ev = onDay(ds);
+    return `<button type="button" class="ws ${i === 0 ? "today" : ""}" data-goday="${ds}" aria-label="${esc(fmtDay(d))}: ${ev.length} eventos"><span class="wd">${i === 0 ? "Hoy" : DOWS[(d.getDay() + 6) % 7]}</span><span class="wn">${d.getDate()}</span><span class="dots">${ev.slice(0, 4).map(e => `<i style="--c:${dotColor(e)}"></i>`).join("")}</span><span class="cnt">${ev.length ? ev.length + (ev.length === 1 ? " cita" : " citas") : "libre"}</span></button>`; }).join("");
+  // Avisos de ruta (solo si hay)
+  $("#banners").innerHTML = (monthWarn[y + "-" + mo] || []).slice(0, 2).map(w => `<div class="banner red">${ico("carro")}<div class="x">${esc(w)}</div></div>`).join("");
   // Próximo compromiso
   const nc = $("#nextCard");
   if (!nextEv) {
     nc.style.removeProperty("--c");
-    nc.innerHTML = `<div class="eyebrow">Próximo compromiso</div><div class="next-title">Tu agenda está libre</div><p class="muted" style="margin:0">Agrega una cita o pídele a la IA que te organice.</p>
-      <div class="actions"><button class="btn primary" data-new>${ico("plus")}Nueva cita</button><a class="btn" href="#asistente">${ico("ia")}Hablar con la IA</a></div>`;
+    nc.innerHTML = `<div class="eyebrow">Próximo compromiso</div><div class="next-title">Nada pendiente</div><p class="muted" style="margin:0">Tu agenda está libre. Agenda tu próximo compromiso.</p>
+      <div class="actions"><button class="btn primary" data-new>${ico("plus")}Nueva cita</button></div>`;
   } else {
-    const L = evLoc(nextEv); nc.style.setProperty("--c", `var(--t-${TYPES[nextEv.type] ? nextEv.type : "cita"})`);
-    nc.innerHTML = `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span class="eyebrow">Próximo compromiso</span><span class="badge ${typeC(nextEv.type)}"><i></i>${TYPES[nextEv.type] || "Cita"}</span>${isEx(nextEv) ? '<span class="tag">EJEMPLO</span>' : ""}</div>
-      <div class="next-title">${esc(nextEv.title)}</div>
+    const L = evLoc(nextEv); nc.style.setProperty("--c", tColor(nextEv.type));
+    nc.innerHTML = `<div class="nx-top"><span class="eyebrow">Próximo compromiso</span><span class="badge ${typeC(nextEv.type)}"><i></i>${TYPES[nextEv.type] || "Cita"}</span></div>
+      <div class="next-title" data-open="${esc(nextEv.id)}">${esc(nextEv.title)}</div>
       <div class="meta-row"><span>${ico("agenda")}${esc(cap1(relDay(nextEv.date) || fmtDay(evStart(nextEv))))}</span><span>${ico("reloj")}${fmtTime(nextEv.time)}</span>${L ? `<span>${ico("pin")}${esc(locLabel(L))}${nextEv.place ? " · " + esc(nextEv.place) : ""}</span>` : ""}</div>
       <div class="count" id="countdown"></div>
       <div id="nextTrip"></div>
-      <div class="actions">${L ? `<a class="btn sm waze" href="${wazeUrl(L)}" target="_blank" rel="noopener">${ico("nav")}Waze</a>` : ""}<button class="btn sm" data-done="${esc(nextEv.id)}">${ico("check")}Cumplida</button><button class="btn sm ghost" data-edit="${esc(nextEv.id)}">${ico("edit")}Editar</button></div>`;
+      <div class="actions">${L ? `<a class="btn sm waze" href="${wazeUrl(L)}" target="_blank" rel="noopener">${ico("nav")}Waze</a>` : ""}<button class="btn sm ok" data-done="${esc(nextEv.id)}">${ico("check")}Cumplida</button><button class="btn sm ghost" data-edit="${esc(nextEv.id)}">${ico("edit")}Editar</button></div>`;
     updateCountdown();
     if (L && !sameLoc(L, homeLoc())) {
       const key = nextEv.id + rKey(homeLoc(), L);
@@ -473,50 +531,53 @@ function renderInicio() {
     }
   }
   // Hoy y próximos días
-  const tdy = onDay(t);
-  $("#todayCount").textContent = tdy.length ? tdy.length + " en agenda" : "";
-  $("#todayTl").innerHTML = tdy.length ? tdy.map(e => tlItem(e)).join("") : `<div class="empty">${ico("agenda")}Hoy no tienes nada agendado.<button class="btn sm" data-new>${ico("plus")}Agregar algo para hoy</button></div>`;
+  $("#todayCount").textContent = tdy.length ? tdy.filter(e => e.done).length + " de " + tdy.length + " cumplidos" : "";
+  $("#todayTl").innerHTML = tdy.length ? tdy.map(e => tlItem(e)).join("") : `<div class="empty">${ico("sol")}Hoy no tienes nada agendado.<button class="btn sm" data-new>${ico("plus")}Agregar algo para hoy</button></div>`;
+  const wEnd = new Date(y, mo, now.getDate() + 8);
   const wk = all.filter(e => e.date > t && evStart(e) < wEnd);
   $("#weekTl").innerHTML = wk.length ? wk.slice(0, 6).map(e => tlItem(e, true)).join("") + (wk.length > 6 ? `<a class="btn sm ghost" href="#agenda">+${wk.length - 6} más</a>` : "") : `<div class="empty">${ico("reloj")}Semana despejada.</div>`;
-  if (!$("#brief").dataset.filled) $("#brief").innerHTML = `<span class="muted">Toca <b>Generar</b> y la IA junta tus citas de hoy, lo de mañana y tus correos sin leer en un solo resumen.</span>`;
-  const wkKey = y + "-" + now.getMonth();
-  if (monthKm[wkKey] == null && MUN.length && !monthBusy[wkKey]) { monthBusy[wkKey] = 1; computeMonth(y, now.getMonth()).then(() => { delete monthBusy[wkKey]; if (current === "inicio" && (monthWarn[wkKey] || []).length) renderInicio(); }); }
+  const wkKey = y + "-" + mo;
+  if (monthKm[wkKey] == null && MUN.length && !monthBusy[wkKey]) { monthBusy[wkKey] = 1; computeMonth(y, mo).then(() => { delete monthBusy[wkKey]; if (current === "inicio" && (monthWarn[wkKey] || []).length) renderInicio(); }); }
 }
+function relDayPast(ds) { const t = parseYmd(TODAY()), d = parseYmd(ds); const n = Math.round((t - d) / 864e5); return n === 0 ? "hoy" : n === 1 ? "ayer" : "hace " + n + " días"; }
+const dotColor = e => { const s = stOf(e); return s === "no" || s === "pend" ? "var(--bad)" : s === "ok" ? "var(--ok)" : tColor(e.type); };
 function updateCountdown() {
   const box = $("#countdown"); if (!box || !nextEv) return;
   const ms = evStart(nextEv) - NOW();
-  if (ms <= 0) { box.innerHTML = `<div><b style="color:var(--ok)">Ahora</b><span>en curso</span></div>`; return; }
+  if (ms <= 0) { box.innerHTML = `<div class="now"><b>Ahora</b><span>en curso</span></div>`; return; }
   const d = Math.floor(ms / 864e5), h = Math.floor(ms % 864e5 / 36e5), m = Math.floor(ms % 36e5 / 6e4), s = Math.floor(ms % 6e4 / 1e3);
   box.innerHTML = (d ? `<div><b>${d}</b><span>${d === 1 ? "día" : "días"}</span></div>` : "") + `<div><b>${pad(h)}</b><span>horas</span></div><div><b>${pad(m)}</b><span>min</span></div><div><b>${pad(s)}</b><span>seg</span></div>`;
 }
 function tlItem(e, withDate) {
-  const L = evLoc(e); const c = `var(--t-${TYPES[e.type] ? e.type : "cita"})`;
-  return `<div class="tl-item ${e.done ? "done" : ""}" style="--c:${c}"><div class="tl-time">${e.time || "—"}${withDate ? `<small>${esc(fmtShort(evStart(e)))}</small>` : ""}</div>
-    <div class="tl-body" data-open="${esc(e.id)}" style="cursor:pointer"><div class="t">${esc(e.title)} ${isEx(e) ? '<span class="tag">EJEMPLO</span>' : ""}</div><div class="s">${esc(TYPES[e.type] || "")}${L ? " · " + esc(L.name) : ""}${e.place ? " · " + esc(e.place) : ""}</div></div>
-    <button class="icon-btn" data-toggle="${esc(e.id)}" aria-label="${e.done ? "Marcar pendiente" : "Marcar cumplida"}" title="${e.done ? "Marcar pendiente" : "Marcar cumplida"}">${ico("check")}</button></div>`;
+  const L = evLoc(e); const st = stOf(e);
+  return `<div class="tl-item st-${st}" style="--c:${st === "no" || st === "pend" ? "var(--bad)" : tColor(e.type)}"><div class="tl-time">${e.time || "—"}${withDate ? `<small>${esc(fmtShort(evStart(e)))}</small>` : ""}</div>
+    <div class="tl-body" data-open="${esc(e.id)}"><div class="t">${esc(e.title)}</div><div class="s">${esc(TYPES[e.type] || "")}${L ? " · " + esc(L.name) : ""}${e.place ? " · " + esc(e.place) : ""}</div>${ST_LABEL[st] ? stBadge(e) : ""}</div>
+    ${st === "ok" ? `<button class="icon-btn on-ok" data-undo="${esc(e.id)}" aria-label="Marcar pendiente" title="Cumplida · toca para deshacer">${ico("check")}</button>`
+      : st === "no" ? `<button class="icon-btn on-no" data-undo="${esc(e.id)}" aria-label="Quitar no asistida" title="No asististe · toca para deshacer">${ico("x")}</button>`
+      : `<button class="icon-btn" data-done="${esc(e.id)}" aria-label="Marcar cumplida" title="Marcar cumplida">${ico("check")}</button>`}</div>`;
 }
 
 /* Acciones comunes con delegación */
 document.addEventListener("click", ev => {
-  const t = ev.target.closest("[data-toggle],[data-done],[data-edit],[data-del],[data-day],[data-goday],[data-new],[data-mapto],[data-sec]");
+  const t = ev.target.closest("[data-done],[data-missed],[data-undo],[data-edit],[data-del],[data-day],[data-goday],[data-new],[data-sec]");
   if (!t) return;
-  if (t.dataset.toggle) { const e = S.events.find(x => x.id === t.dataset.toggle); if (e) { updDoc("events", e.id, { done: !e.done }); if (!e.done) toast("¡Cumplida! " + e.title, "ok", "completar"); else Sfx.play("toque"); } }
-  else if (t.dataset.done) { updDoc("events", t.dataset.done, { done: true }); toast("Marcada como cumplida.", "ok", "completar"); }
+  if (t.dataset.done) markDone(t.dataset.done);
+  else if (t.dataset.missed) markMissed(t.dataset.missed);
+  else if (t.dataset.undo) markPending(t.dataset.undo);
   else if (t.dataset.edit) { const e = S.events.find(x => x.id === t.dataset.edit); if (e) openEventSheet(e); }
   else if (t.dataset.del) confirmDelete(t.dataset.del);
-  else if (t.dataset.day) { const ds = t.dataset.day; selDay = ds; renderAgenda(); Sfx.play("toque"); if (matchMedia("(max-width:1180px)").matches) $("#dayPanel").scrollIntoView({ behavior: reduceMotion() ? "auto" : "smooth", block: "start" }); }
+  else if (t.dataset.day) { if (ev.target.closest(".add-mini")) return; selDay = t.dataset.day; renderAgenda(); Sfx.play("toque"); if (matchMedia("(max-width:1100px)").matches) $("#dayPanel").scrollIntoView({ behavior: reduceMotion() ? "auto" : "smooth", block: "start" }); }
   else if (t.dataset.goday) { selDay = t.dataset.goday; calM = monthStart(parseYmd(selDay)); agView = "mes"; location.hash = "#agenda"; }
   else if (t.hasAttribute("data-new")) openEventSheet(null, t.dataset.newdate ? { date: t.dataset.newdate } : null);
-  else if (t.dataset.mapto) { const e = S.events.find(x => x.id === t.dataset.mapto); if (e) { mapM = monthStart(parseYmd(e.date)); pendingFly = evLoc(e); location.hash = "#mapa"; } }
   else if (t.dataset.sec) { ev.preventDefault(); const el = document.getElementById(t.dataset.sec); if (el) el.scrollIntoView({ behavior: reduceMotion() ? "auto" : "smooth", block: "start" }); }
 });
 function confirmDelete(id) {
   const e = S.events.find(x => x.id === id); if (!e) return;
-  openSheet(`<div class="sheet-h"><h2>¿Eliminar este evento?</h2><button class="icon-btn" data-close aria-label="Cerrar">${ico("x")}</button></div>
-    <p class="muted" style="margin:0"><b style="color:var(--fg)">${esc(e.title)}</b> · ${esc(fmtDay(evStart(e)))} ${fmtTime(e.time)}</p>
-    <p class="dim" style="margin:0;font-size:.82rem">Queda guardado en el historial de la nube por si lo necesitas recuperar.</p>
-    <div class="sheet-f"><button class="btn ghost" data-close>Cancelar</button><button class="btn danger" id="delOk">${ico("trash")}Eliminar</button></div>`, { label: "Eliminar evento" });
-  $("#delOk").addEventListener("click", () => { closeSheet(); delDoc("events", id); toast("Evento eliminado.", "", "borrar"); });
+  openSheet(`<div class="sheet-h"><div><div class="eyebrow" style="color:var(--bad)">Eliminar</div><h2>¿Eliminar esta cita?</h2></div><button class="icon-btn" data-close aria-label="Cerrar">${ico("x")}</button></div>
+    <div class="del-ev" style="--c:${tColor(e.type)}">${tIco(e.type)}<div><b>${esc(e.title)}</b><span>${esc(cap1(fmtDay(evStart(e))))} · ${fmtTime(e.time)}</span></div></div>
+    <p class="muted" style="margin:0">Se borra por completo de CRONOVA y de la nube, en todos tus dispositivos. Tendrás unos segundos para deshacerlo.</p>
+    <div class="sheet-f"><button class="btn ghost" data-close>Cancelar</button><button class="btn danger-solid" id="delOk">${ico("trash")}Eliminar</button></div>`, { label: "Eliminar cita" });
+  $("#delOk").addEventListener("click", () => { closeSheet(); delDoc("events", id); });
 }
 
 /* ───────────────────────── AGENDA ───────────────────────── */
@@ -541,7 +602,7 @@ function renderAgenda() {
   const counts = Object.keys(TYPES).map(k => [k, mEv.filter(e => (TYPES[e.type] ? e.type : "cita") === k).length]);
   $("#monthHero").innerHTML = `<div class="mh-nav"><button class="icon-btn" id="calPrev" aria-label="Mes anterior" ${calM <= minMonth() ? "disabled" : ""}>${ico("izq")}</button>
       <div class="mh-name"><b>${MONTHS[m]}</b><span>${y}</span></div><button class="icon-btn" id="calNext" aria-label="Mes siguiente" ${calM >= maxMonth() ? "disabled" : ""}>${ico("der")}</button></div>
-    <div class="mh-stats"><div class="mh-chips"><span class="mh-chip"><b>${mEv.length}</b>${mEv.length === 1 ? "compromiso" : "compromisos"}</span><span class="mh-chip"><b>${mEv.filter(e => e.done).length}</b>cumplidos</span><span class="mh-chip"><b>${away}</b>${away === 1 ? "día fuera de casa" : "días fuera de casa"}</span><span class="mh-chip"><b>${free}</b>días libres</span></div>
+    <div class="mh-stats"><div class="mh-chips"><span class="mh-chip"><b>${mEv.length}</b>${mEv.length === 1 ? "compromiso" : "compromisos"}</span><span class="mh-chip"><b style="color:var(--ok)">${mEv.filter(e => e.done).length}</b>cumplidos</span>${mEv.some(e => stOf(e) === "no" || stOf(e) === "pend") ? `<span class="mh-chip"><b style="color:var(--bad)">${mEv.filter(e => stOf(e) === "no" || stOf(e) === "pend").length}</b>sin asistir o confirmar</span>` : ""}<span class="mh-chip"><b>${away}</b>${away === 1 ? "día fuera de casa" : "días fuera de casa"}</span><span class="mh-chip"><b>${free}</b>días libres</span></div>
       ${mEv.length ? `<div class="mix" title="${counts.filter(c => c[1]).map(c => TYPES[c[0]] + ": " + c[1]).join(" · ")}">${counts.filter(c => c[1]).map(c => `<i style="--c:${tColor(c[0])};flex-grow:${c[1]}"></i>`).join("")}</div>` : `<div class="dim" style="font-size:.84rem">Mes despejado: aprovecha para agendar.</div>`}</div>
     <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sm" id="calToday">Hoy</button><button class="btn sm primary" data-new ${isPastDay(selDay) ? "" : `data-newdate="${selDay}"`}>${ico("plus")}Agendar</button></div>`;
   $("#calPrev").onclick = () => { calM = new Date(y, m - 1, 1); renderAgenda(); };
@@ -556,8 +617,8 @@ function renderAgenda() {
     if (i >= 35 && d.getMonth() !== m) break;
     const ds = ymd(d), out = d.getMonth() !== m, evs = onDay(ds), past = isPastDay(ds), we = i % 7 > 4;
     html += `<div class="day ${out ? "out" : ""} ${ds === t ? "today" : ""} ${ds === selDay ? "sel" : ""} ${past ? "past" : ""} ${we ? "we" : ""}" ${out ? 'aria-hidden="true"' : `data-day="${ds}" role="button" tabindex="0"`} aria-label="${esc(fmtDay(d))}${past ? " (ya pasó)" : ""}, ${evs.length} eventos">
-      <span class="n"><b>${d.getDate()}</b>${ds === t ? "<small>Hoy</small>" : ""}</span>
-      ${evs.slice(0, 3).map(e => `<span class="ev ${e.done ? "done" : ""}" style="--c:${tColor(e.type)};color:${tColor(e.type)}">${esc((e.time ? e.time + " " : "") + e.title)}</span>`).join("")}
+      <span class="n"><b>${d.getDate()}</b>${ds === t ? "<small>Hoy</small>" : evs.some(e => stOf(e) === "pend" || stOf(e) === "no") ? '<em class="alert-dot" title="Cita sin confirmar o no asistida"></em>' : ""}</span>
+      ${evs.slice(0, 3).map(e => `<span class="ev st-${stOf(e)}" style="--c:${dotColor(e)};color:${dotColor(e)}">${esc((e.time ? e.time + " " : "") + e.title)}</span>`).join("")}
       ${evs.length > 3 ? `<span class="more">+${evs.length - 3} más</span>` : ""}
       ${!past && !out ? `<button type="button" class="add-mini" data-new data-newdate="${ds}" aria-label="Agendar el ${esc(fmtDay(d))}">${ico("plus")}</button>` : ""}
       ${evs.length && !past ? `<span class="load"><i style="width:${Math.round(evs.length / maxDay * 100)}%"></i></span>` : ""}</div>`;
@@ -586,31 +647,39 @@ function renderDayPanel() {
       const cols = []; timed.forEach(e => { let c = 0; while (cols[c] && cols[c].some(x => evStart(x) < evEnd(e) && evEnd(x) > evStart(e))) c++; (cols[c] = cols[c] || []).push(e); e.__c = c; });
       const nc = Math.max(1, cols.length);
       timed.forEach(e => { const s = evStart(e); const top = ((s.getHours() - startH) * 60 + s.getMinutes()) / 60 * PX; const h = Math.max(40, (Number(e.duration) || 60) / 60 * PX - 4); const L = evLoc(e);
-        rail += `<button type="button" class="blk ${e.done ? "done" : ""}" data-open="${esc(e.id)}" style="--c:${tColor(e.type)};top:${top + 2}px;height:${h}px;left:calc(8px + ${e.__c * (100 / nc)}%);width:calc(${100 / nc}% - 14px)">${tIco(e.type)}<div style="min-width:0"><div class="bt">${esc(e.title)}</div><div class="bs">${fmtTime(e.time)}${L ? " · " + esc(L.name) : ""}</div></div></button>`; });
+        rail += `<button type="button" class="blk st-${stOf(e)}" data-open="${esc(e.id)}" style="--c:${dotColor(e)};top:${top + 2}px;height:${h}px;left:calc(8px + ${e.__c * (100 / nc)}%);width:calc(${100 / nc}% - 14px)">${tIco(e.type)}<div style="min-width:0"><div class="bt">${esc(e.title)}</div><div class="bs">${ST_LABEL[stOf(e)] ? ST_LABEL[stOf(e)] + " · " : ""}${fmtTime(e.time)}${L ? " · " + esc(L.name) : ""}</div></div></button>`; });
       html += `<div class="rail" style="height:${hgt}px">${rail}</div>`;
     }
   }
   $("#dayPanel").innerHTML = html;
 }
-function evBlockStatic(e) { const L = evLoc(e); return `<button type="button" class="blk ${e.done ? "done" : ""}" data-open="${esc(e.id)}" style="--c:${tColor(e.type)};position:relative;left:0">${tIco(e.type)}<div style="min-width:0"><div class="bt">${esc(e.title)}</div><div class="bs">Todo el día${L ? " · " + esc(L.name) : ""}</div></div></button>`; }
+function evBlockStatic(e) { const L = evLoc(e); return `<button type="button" class="blk st-${stOf(e)}" data-open="${esc(e.id)}" style="--c:${dotColor(e)};position:relative;left:0">${tIco(e.type)}<div style="min-width:0"><div class="bt">${esc(e.title)}</div><div class="bs">Todo el día${L ? " · " + esc(L.name) : ""}</div></div></button>`; }
 function evCard(e) { return feedEvent(e); }
-/* Detalle de un evento (toque en cualquier evento) */
+/* Detalle de una cita (toque en cualquier cita) */
 function openEventDetail(e) {
-  const L = evLoc(e); const past = evEnd(e) < NOW();
-  const sh = openSheet(`<div class="sheet-h"><span class="eyebrow">${esc(TYPES[e.type] || "Cita")}</span><button class="icon-btn" data-close aria-label="Cerrar">${ico("x")}</button></div>
+  const L = evLoc(e); const st = stOf(e);
+  const acts = st === "fut" ? `<button class="btn ok" id="dDone">${ico("check")}Marcar cumplida</button>`
+    : st === "pend" ? `<button class="btn ok" id="dDone">${ico("check")}Sí asistí</button><button class="btn danger" id="dMiss">${ico("x")}No asistí</button>`
+    : st === "ok" ? `<button class="btn" id="dUndo">${ico("recargar")}Marcar pendiente</button>`
+    : `<button class="btn ok" id="dDone">${ico("check")}Sí asistí</button><button class="btn" id="dUndo">${ico("recargar")}Quitar "no asistí"</button>`;
+  openSheet(`<div class="sheet-h"><span class="eyebrow">${esc(TYPES[e.type] || "Cita")}</span><button class="icon-btn" data-close aria-label="Cerrar">${ico("x")}</button></div>
     <div class="ev-detail"><div class="hd">${tIco(e.type)}<div style="min-width:0"><h2>${esc(e.title)}</h2><div class="muted">${esc(cap1(fmtDay(evStart(e))))} · ${fmtTime(e.time)} · ${fmtDur(Number(e.duration) || 60)}</div></div></div>
-      ${!past && !e.done ? `<div class="count" id="dCount"></div>` : ""}
+      ${st === "no" ? `<div class="st-banner no">${ico("alerta")}<div><b>No asististe a esta cita</b><span>Quedó registrada como no asistida.</span></div></div>`
+        : st === "pend" ? `<div class="st-banner no">${ico("alerta")}<div><b>Esta cita ya pasó y no la has confirmado</b><span>¿Asististe?</span></div></div>`
+        : st === "ok" ? `<div class="st-banner ok">${ico("check")}<div><b>Cumplida</b><span>¡Bien hecho!</span></div></div>` : `<div class="count" id="dCount"></div>`}
       <div class="kv-list">${L ? `<div>${ico("pin")}<span>${esc(locLabel(L))}${e.place ? "<br><span class='muted'>" + esc(e.place) + "</span>" : ""}</span></div>` : ""}
         ${e.contact ? `<div>${ico("perfil")}<span>${esc(e.contact)}</span></div>` : ""}${e.notes ? `<div>${ico("edit")}<span>${esc(e.notes)}</span></div>` : ""}
-        ${L && !sameLoc(L, homeLoc()) ? `<div>${ico("carro")}<span id="dTrip">Calculando desde tu casa…</span></div>` : ""}
+        ${L && !sameLoc(L, homeLoc()) && st === "fut" ? `<div>${ico("carro")}<span id="dTrip">Calculando desde tu casa…</span></div>` : ""}
         ${!L && !e.contact && !e.notes ? `<div>${ico("info")}<span class="muted">Sin lugar ni notas.</span></div>` : ""}</div>
     </div>
-    <div class="sheet-f" style="justify-content:flex-start"><button class="btn ${e.done ? "" : "ok"}" id="dDone">${ico("check")}${e.done ? "Marcar pendiente" : "Marcar cumplida"}</button>${L ? `<a class="btn waze" href="${wazeUrl(L)}" target="_blank" rel="noopener">${ico("nav")}Waze</a>` : ""}<button class="btn" id="dEdit">${ico("edit")}Editar</button><button class="btn danger" id="dDel" aria-label="Eliminar">${ico("trash")}</button></div>`, { label: "Detalle del evento" });
+    <div class="sheet-f det-f">${acts}${L && st === "fut" ? `<a class="btn waze" href="${wazeUrl(L)}" target="_blank" rel="noopener">${ico("nav")}Waze</a>` : ""}<span class="sp"></span><button class="icon-btn" id="dEdit" aria-label="Editar" title="Editar">${ico("edit")}</button><button class="icon-btn danger-i" id="dDel" aria-label="Eliminar" title="Eliminar">${ico("trash")}</button></div>`, { label: "Detalle de la cita" });
   if ($("#dCount")) { const ms = evStart(e) - NOW(); const d = Math.floor(ms / 864e5), h = Math.floor(ms % 864e5 / 36e5), m = Math.floor(ms % 36e5 / 6e4);
-    $("#dCount").innerHTML = ms > 0 ? (d ? `<div><b>${d}</b><span>días</span></div>` : "") + `<div><b>${pad(h)}</b><span>horas</span></div><div><b>${pad(m)}</b><span>min</span></div>` : `<div><b style="color:var(--ok)">Ahora</b><span>en curso</span></div>`; }
+    $("#dCount").innerHTML = ms > 0 ? (d ? `<div><b>${d}</b><span>días</span></div>` : "") + `<div><b>${pad(h)}</b><span>horas</span></div><div><b>${pad(m)}</b><span>min</span></div>` : `<div class="now"><b>Ahora</b><span>en curso</span></div>`; }
   if ($("#dTrip")) routeInfo(homeLoc(), L).then(r => { const x = $("#dTrip"); if (!x || !r) return; const leave = new Date(evStart(e).getTime() - (r.min + 15) * 6e4);
-    x.innerHTML = `Desde tu casa: <b>${tripText(r)}</b>${r.src !== "vuelo" && e.time && !past ? `<br><span class="muted">Sal antes de las ${fmtClock(leave)} ${leave.getHours() >= 12 ? "p. m." : "a. m."}</span>` : ""}`; });
-  $("#dDone").onclick = () => { closeSheet(); updDoc("events", e.id, { done: !e.done }); if (!e.done) toast("¡Cumplida! " + e.title, "ok", "completar"); };
+    x.innerHTML = `Desde tu casa: <b>${tripText(r)}</b>${r.src !== "vuelo" && e.time ? `<br><span class="muted">Sal antes de las ${fmtClock(leave)} ${leave.getHours() >= 12 ? "p. m." : "a. m."}</span>` : ""}`; });
+  if ($("#dDone")) $("#dDone").onclick = () => { closeSheet(true); markDone(e.id); };
+  if ($("#dMiss")) $("#dMiss").onclick = () => { closeSheet(); markMissed(e.id); };
+  if ($("#dUndo")) $("#dUndo").onclick = () => { closeSheet(); markPending(e.id); };
   $("#dEdit").onclick = () => openEventSheet(e);
   $("#dDel").onclick = () => { closeSheet(true); confirmDelete(e.id); };
 }
@@ -622,10 +691,11 @@ function feedEvent(e) {
   const L = evLoc(e); const away = L && !sameLoc(L, homeLoc());
   const dl = Math.round((parseYmd(e.date) - parseYmd(TODAY())) / 864e5);
   const soon = !e.done && e.date === TODAY() && e.time ? Math.round((evStart(e) - NOW()) / 6e4) : null;
-  return `<button type="button" class="fev ${e.done ? "done" : ""}" data-open="${esc(e.id)}" style="--c:${tColor(e.type)}">
+  const st = stOf(e);
+  return `<button type="button" class="fev st-${st}" data-open="${esc(e.id)}" style="--c:${dotColor(e)}">
     <div class="tm"><b>${e.time || "—"}</b><span>${e.time ? fmtDur(Number(e.duration) || 60) : "todo el día"}</span></div>
     <div class="mid">${tIco(e.type)}<div style="min-width:0"><div class="ttl">${esc(e.title)}</div><div class="sub">${esc(TYPES[e.type] || "Cita")}${L ? " · " + esc(locLabel(L)) : ""}${e.place ? " · " + esc(e.place) : ""}</div></div></div>
-    <div class="chips">${e.done ? '<span class="badge" style="--c:var(--ok)"><i></i>Cumplida</span>' : soon != null && soon > 0 && soon < 180 ? `<span class="badge" style="--c:var(--bad)"><i></i>en ${fmtDur(soon)}</span>` : dl > 1 ? `<span class="badge"><i></i>en ${dl} días</span>` : ""}${away ? `<span class="badge" style="--c:var(--t-viaje)">${ico("carro")}Fuera de casa</span>` : ""}${isEx(e) ? '<span class="tag">EJEMPLO</span>' : ""}</div></button>`;
+    <div class="chips">${ST_LABEL[st] ? stBadge(e) : soon != null && soon > 0 && soon < 180 ? `<span class="badge" style="--c:var(--bad)"><i></i>en ${fmtDur(soon)}</span>` : dl > 1 ? `<span class="badge"><i></i>en ${dl} días</span>` : ""}${away ? `<span class="badge" style="--c:var(--t-viaje)">${ico("carro")}Fuera de casa</span>` : ""}</div></button>`;
 }
 function weekLabel(monday) {
   const t = parseYmd(TODAY()); const tm = new Date(t); tm.setDate(t.getDate() - ((t.getDay() + 6) % 7));
@@ -716,13 +786,15 @@ function openEventSheet(e, preset) {
       place: $("#fPlace").value.trim(), contact: $("#fContact").value.trim(), notes: $("#fNotes").value.trim() };
     if (!data.title) { $("#fTitle").focus(); Sfx.play("error"); return; }
     if (!data.date || (data.date < TODAY() && !(editing && data.date === e.date)) || data.date > MAXDATE()) { toast("Elige una fecha desde hoy hasta el 31 de diciembre de " + (NOW().getFullYear() + 1) + ".", "warn", "error"); return; }
+    if (!editing && S.events.some(x => norm(x.title) === norm(data.title) && x.date === data.date && (x.time || "") === (data.time || ""))) { toast("Ya tienes esa misma cita ese día a esa hora.", "warn", "error"); return; }
+    const btn = ev.submitter || $("#evForm button[type=submit]"); if (btn) { if (btn.disabled) return; btn.disabled = true; }
     const clash = findClash(data, e && e.id);
     try {
       if (editing) { await updDoc("events", e.id, data); toast("Cambios guardados.", "ok", "guardar"); }
       else { await addDoc("events", { ...data, done: false }); toast("Agendado: " + data.title + " · " + fmtShort(parseYmd(data.date)) + (data.time ? " · " + fmtTime(data.time) : ""), "ok", "guardar"); }
       if (clash) setTimeout(() => toast("Ojo: se cruza con " + clash.title + ".", "warn"), 400);
       selDay = data.date; calM = monthStart(parseYmd(data.date)); closeSheet(); renderAll();
-    } catch (err) { toast("No se pudo guardar. Revisa la conexión e intenta de nuevo.", "bad", "error"); }
+    } catch (err) { if (btn) btn.disabled = false; toast("No se pudo guardar. Revisa la conexión e intenta de nuevo.", "bad", "error"); }
   });
 }
 
@@ -891,14 +963,13 @@ function rules() {
   return `Eres CRONOVA, el asistente personal de agenda de ${PREFS.nombre}. Llámalo "${PREFS.nombre}". Responde siempre en español de Colombia, claro, cálido y breve.
 Fecha y hora actual: ${fmtDayY(n)}, ${fmtClock(n)} ${n.getHours() >= 12 ? "p. m." : "a. m."} (ISO ${TODAY()}). Semana de lunes a domingo.
 Su casa queda en ${locLabel(H)}. Lugares que usa seguido (además de los 1.122 municipios): ${(PREFS.lugares || []).map(p => p.n + (p.sub ? " (" + p.sub + ")" : "")).join(", ") || "ninguno"}.
-Puedes leer, crear, editar y borrar eventos, buscar huecos libres, calcular trayectos entre municipios y preparar llamadas.
+Puedes leer, crear, editar y borrar eventos, buscar huecos libres y calcular trayectos entre municipios.
 Reglas:
 - Solo se puede agendar desde hoy (${TODAY()}) hasta el ${MAXDATE()}. Nunca agendes en fechas pasadas: si lo piden, dilo y propone una fecha válida.
 - Antes de crear un evento, revisa la agenda de ese día para detectar cruces; si hay cruce, avisa y propone otra hora.
 - Convierte fechas relativas ("el jueves", "mañana", "en 15 días") a fechas exactas YYYY-MM-DD y horas HH:MM de 24 h.
 - Tipos válidos: cita, compromiso, viaje, llamada, personal.
 - Para el lugar usa el nombre del municipio o pueblo colombiano (incluye corregimientos guardados como Doradal). Si es fuera de su casa, calcula el trayecto con route_info y dile a qué hora salir.
-- Para "llama a alguien para agendar" usa schedule_call: tú no marcas todavía, pero dejas la llamada preparada con guion.
 - Después de usar herramientas, confirma en 1 a 3 frases qué hiciste, con fecha y hora legibles.`;
 }
 const TOOLS = [
@@ -936,12 +1007,7 @@ const TOOLS = [
     inputSchema: { type: "object", properties: { desde: { type: "string" }, hasta: { type: "string" } }, required: ["hasta"] },
     async execute(i) { const a = i.desde ? findMuni(String(i.desde)) : null; const b = findMuni(String(i.hasta)); if (!b) throw new Error("No encontré " + i.hasta);
       const A = a ? { name: a.n, dept: a.d, lat: a.lat, lon: a.lon } : homeLoc(); const r = await routeInfo(A, { name: b.n, dept: b.d, lat: b.lat, lon: b.lon });
-      return { desde: locLabel(A), hasta: muniLabel(b), km: Math.round(r.km), minutos: Math.round(r.min), modo: r.src === "vuelo" ? "vuelo" : "carretera", estimado: r.src === "aprox" }; } },
-  { name: "schedule_call", description: "Prepara una llamada para agendar una cita: guarda nombre, teléfono, objetivo y disponibilidad, y genera el guion. Devuelve el id.",
-    inputSchema: { type: "object", properties: { name: { type: "string" }, phone: { type: "string" }, goal: { type: "string" }, window: { type: "string" }, municipio: { type: "string" } }, required: ["name", "goal"] },
-    async execute(i) { const m = i.municipio ? findMuni(String(i.municipio)) : null;
-      const id = await createCall({ name: String(i.name), phone: String(i.phone || ""), goal: String(i.goal), window: String(i.window || ""), ...locOf(m) });
-      toolNote("Preparé la llamada a " + i.name); return { id }; } }
+      return { desde: locLabel(A), hasta: muniLabel(b), km: Math.round(r.km), minutos: Math.round(r.min), modo: r.src === "vuelo" ? "vuelo" : "carretera", estimado: r.src === "aprox" }; } }
 ];
 async function agent(system, msgs, signal) {
   const tools = TOOLS.map(t => ({ name: t.name, description: t.description, input_schema: t.inputSchema }));
@@ -960,12 +1026,12 @@ async function agent(system, msgs, signal) {
 
 /* Chat */
 let turns = [], busy = false, ctl = null, chatLog = [];
-const SUGS = ["¿Qué tengo esta semana?", "Agéndame almuerzo con Laura el viernes a la 1 pm", "¿Cuánto me demoro de mi casa a Doradal?", "Llama al consultorio para una cita la próxima semana"];
+const SUGS = ["¿Qué tengo esta semana?", "Agéndame almuerzo con Laura el viernes a la 1 pm", "¿Cuánto me demoro de mi casa a Doradal?", "¿Qué días tengo libres este mes?"];
 function renderChat() {
   const box = $("#msgs");
   if (!chatLog.length) {
     box.innerHTML = `<div class="ai-hello"><span class="tile"><svg viewBox="0 0 64 64"><use href="#logo-w"/></svg></span><h2>${greetWord(NOW())}, ${esc(PREFS.nombre)}</h2>
-      <p class="muted" style="margin:0">Dime en tus palabras qué necesitas: agendar, mover o cancelar citas, saber cuánto te demoras a un municipio o preparar una llamada.</p>
+      <p class="muted" style="margin:0">Dime en tus palabras qué necesitas: agendar, mover o cancelar citas, o saber cuánto te demoras a un municipio.</p>
       <div class="sugs">${SUGS.map(s => `<button class="sug" type="button">${esc(s)}</button>`).join("")}</div></div>`;
   } else box.innerHTML = chatLog.map(m => `<div class="msg ${m.k}">${esc(m.t)}</div>`).join("");
   box.scrollTop = box.scrollHeight;
@@ -1002,119 +1068,6 @@ function setupDictation() {
     mic.classList.add("on"); Sfx.play("toque"); rec.start();
   };
 }
-
-/* Resumen de la mañana */
-let briefText = "";
-$("#genBrief").addEventListener("click", async () => {
-  if (!AI.ok) { toast("Entra con tu cuenta para usar la IA.", "warn", "error"); return; }
-  const btn = $("#genBrief"); btn.disabled = true; $("#brief").innerHTML = `<span class="msg thinking" style="padding:0;background:none;border:0">Preparando tu resumen</span>`;
-  const n = NOW(); const t0 = new Date(TODAY() + "T00:00:00"); const t2 = new Date(t0.getTime() + 2 * 864e5 - 1);
-  const unread = S.emails.filter(m => !m.read).slice(0, 15).map(m => ({ de: m.from, asunto: m.subject, texto: String(m.body || "").slice(0, 600) }));
-  const prompt = `Escribe el resumen de la mañana para ${PREFS.nombre}, en español de Colombia, tono de asistente ejecutivo cálido. Hoy es ${fmtDayY(n)}. Su casa queda en ${locLabel(homeLoc())}.
-Formato: saludo de una línea usando su nombre; "Hoy:" con cada evento en una línea (hora — título — municipio); "Mañana:" breve; "Correos:" los 3 más importantes con la acción sugerida; "Ojo:" riesgos (cruces, trayectos largos, pendientes sin confirmar); cierra con una frase de enfoque. Sin markdown ni asteriscos. Máximo 170 palabras.
-Eventos de hoy y mañana: ${JSON.stringify(eventsDigest(t0, t2))}
-Correos sin leer: ${JSON.stringify(unread)}
-Alertas de ruta: ${JSON.stringify(monthWarn[n.getFullYear() + "-" + n.getMonth()] || [])}`;
-  try { const text = await ask(prompt); briefText = text; $("#brief").textContent = text; $("#brief").dataset.filled = "1"; Sfx.play("respuesta"); }
-  catch (e) { $("#brief").textContent = aiErr(e); Sfx.play("error"); }
-  btn.disabled = false;
-});
-$("#speakBrief").addEventListener("click", () => {
-  if (!canSpeak) return; if (!briefText) { toast("Primero genera el resumen.", "warn"); return; }
-  speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(briefText.slice(0, 4000)); u.lang = "es-CO";
-  const vs = speechSynthesis.getVoices(); const v = vs.find(v => /^es(-|_)(CO|MX|US|419)/i.test(v.lang)) || vs.find(v => /^es/i.test(v.lang)); if (v) u.voice = v;
-  speechSynthesis.speak(u);
-});
-
-/* ───────────────────────── LLAMADAS ───────────────────────── */
-let callMuni = null;
-async function createCall(c) { const id = await addDoc("calls", { ...c, status: "prep", script: "" }); genScript(id, c); return id; }
-async function genScript(id, c) {
-  const n = NOW(); const slots = [];
-  for (let k = 1; k <= 10 && slots.length < 6; k++) { const d = new Date(n.getFullYear(), n.getMonth(), n.getDate() + k); if (d.getDay() === 0) continue;
-    const f = freeSlots(ymd(d), 60).filter(t => t >= "08:00" && t <= "17:00"); if (f.length) slots.push(fmtShort(d) + ": " + [f[0], f[Math.floor(f.length / 2)], f[f.length - 1]].filter((v, i, a) => a.indexOf(v) === i).join(", ")); }
-  let script = `Hola, buenos días. Llamo de parte de ${PREFS.nombre} para ${c.goal}.\n\nDisponibilidad:\n${slots.join("\n")}\n\nSi alguno sirve, confirmar fecha, hora, dirección y si hay que llevar algo.`;
-  if (AI.ok) { try { const text = await ask(`Escribe un guion corto y natural (español de Colombia) para una llamada telefónica a "${c.name}" de parte de ${PREFS.nombre}, con el objetivo: "${c.goal}". Preferencias: "${c.window || "cualquier horario"}". ${c.city ? "La cita es en " + c.city + "." : ""}
-Horarios libres reales (ofrece solo estos):\n${slots.join("\n")}
-Estructura: saludo y motivo; 2-3 opciones concretas; qué decir si no hay disponibilidad; datos a confirmar al final (fecha, hora, dirección, requisitos). Sin markdown. Máximo 140 palabras.`); if (text) script = text; } catch (e) {} }
-  try { await updDoc("calls", id, { script, status: "ready", slots }); } catch (e) {}
-}
-makeCombo($("#cMuniBox"), $("#cMuni"), m => { callMuni = m; });
-$("#callForm").addEventListener("submit", async e => {
-  e.preventDefault();
-  const c = { name: $("#cName").value.trim(), phone: $("#cPhone").value.trim(), goal: $("#cGoal").value.trim(), window: $("#cWindow").value.trim(),
-    ...locOf(callMuni) };
-  if (!c.name || !c.goal) return;
-  try { await createCall(c); $("#callForm").reset(); callMuni = null; toast("Llamada en cola. Estoy escribiendo el guion.", "ok", "guardar"); } catch (_) { toast("No se pudo guardar la llamada.", "bad", "error"); }
-});
-let resolving = null;
-function renderCalls() {
-  const calls = [...S.calls].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-  $("#callCount").textContent = calls.filter(c => c.status === "ready" || c.status === "prep").length + " pendientes";
-  const ST = { prep: ["var(--acc-2)", "Preparando guion"], ready: ["var(--acc)", "Lista para llamar"], ok: ["var(--ok)", "Cita confirmada"], fail: ["var(--bad)", "Sin acuerdo"] };
-  $("#calls").innerHTML = calls.length ? calls.map(c => { const st = ST[c.status] || ST.ready;
-    return `<div class="call"><div class="call-top"><div style="min-width:0"><div style="font-weight:700">${esc(c.name)} ${c.example ? '<span class="tag">EJEMPLO</span>' : ""}</div><div class="muted" style="font-size:.85rem">${esc(c.goal)}${c.window ? " · " + esc(c.window) : ""}${c.city ? " · " + esc(c.city) : ""}</div></div><span class="st" style="--c:${st[0]}">${st[1]}</span></div>
-      ${c.phone ? `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span class="mono" style="user-select:all;font-size:1.05rem">${esc(c.phone)}</span><button class="btn sm" data-copy="${esc(c.phone)}">${ico("copiar")}Copiar</button><a class="btn sm" href="tel:${esc(c.phone.replace(/[^\d+]/g, ""))}">${ico("llamada")}Llamar</a></div>` : ""}
-      ${c.script ? `<div class="script">${esc(c.script)}</div>` : c.status === "prep" ? `<div class="muted" style="font-size:.85rem">Escribiendo el guion…</div>` : ""}
-      ${c.status === "ready" ? (resolving === c.id ? `<form class="fx" data-resolve="${esc(c.id)}" style="display:flex;flex-direction:column;gap:10px"><div class="row2"><label class="field"><span>Fecha acordada</span><input class="in" type="date" name="d" required min="${TODAY()}" max="${MAXDATE()}"></label><label class="field"><span>Hora</span><input class="in" type="time" name="t" required></label></div><label class="field"><span>Lugar</span><input class="in" name="p" placeholder="Dirección"></label><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn primary sm" type="submit">${ico("check")}Crear cita</button><button class="btn sm ghost" type="button" data-cancelres="1">Cancelar</button></div></form>`
-        : `<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn primary sm" data-res="${esc(c.id)}">${ico("check")}Registrar cita confirmada</button><button class="btn sm ghost" data-fail="${esc(c.id)}">No hubo acuerdo</button></div>`) : ""}
-      ${(c.status === "ok" || c.status === "fail") ? `<div><button class="btn sm ghost" data-rmcall="${esc(c.id)}">${ico("x")}Quitar de la lista</button></div>` : ""}</div>`; }).join("")
-    : `<div class="empty">Sin llamadas en cola. Llena el formulario o dile al asistente "llama a… para agendar…".</div>`;
-}
-$("#calls").addEventListener("click", e => {
-  const b = e.target.closest("button"); if (!b) return;
-  if (b.dataset.copy) navigator.clipboard.writeText(b.dataset.copy).then(() => toast("Número copiado.", "ok", "toque")).catch(() => toast("Mantén presionado el número para copiarlo.", "warn"));
-  if (b.dataset.res) { resolving = b.dataset.res; renderCalls(); }
-  if (b.dataset.cancelres) { resolving = null; renderCalls(); }
-  if (b.dataset.fail) { updDoc("calls", b.dataset.fail, { status: "fail" }); Sfx.play("toque"); }
-  if (b.dataset.rmcall) { delDoc("calls", b.dataset.rmcall); Sfx.play("borrar"); }
-});
-$("#calls").addEventListener("submit", async e => {
-  const f = e.target.closest("form[data-resolve]"); if (!f) return; e.preventDefault();
-  const c = S.calls.find(x => x.id === f.dataset.resolve); if (!c) return;
-  if (f.d.value < TODAY()) { toast("Esa fecha ya pasó.", "warn", "error"); return; }
-  const ev = { title: c.goal.replace(/^agendar\s*/i, "").replace(/^./, m => m.toUpperCase()) + " · " + c.name, type: "cita", date: f.d.value, time: f.t.value, duration: 60,
-    city: c.city || "", dept: c.dept || "", lat: c.lat ?? null, lon: c.lon ?? null, sub: c.sub || "", place: f.p.value.trim(), contact: c.name + (c.phone ? " " + c.phone : ""), notes: "Agendada por llamada", done: false };
-  await addDoc("events", ev); await updDoc("calls", c.id, { status: "ok", result: ev.date + " " + ev.time });
-  resolving = null; toast("Cita creada: " + fmtShort(parseYmd(ev.date)) + " · " + fmtTime(ev.time), "ok", "guardar");
-});
-
-/* ───────────────────────── CORREO ───────────────────────── */
-function renderMail() {
-  const ms = [...S.emails].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-  $("#mailCount").textContent = ms.filter(m => !m.read).length + " sin leer";
-  $("#mails").innerHTML = ms.length ? ms.map(m => `<div class="mail ${m.read ? "" : "unread"}"><div style="min-width:0"><div class="from">${esc(m.from)} ${m.example ? '<span class="tag">EJEMPLO</span>' : ""}</div><div class="subj">${esc(m.subject)}</div></div>
-    <div style="display:flex;gap:4px"><button class="icon-btn" data-read="${esc(m.id)}" aria-label="${m.read ? "Marcar sin leer" : "Marcar leído"}">${ico("check")}</button><button class="icon-btn" data-rmmail="${esc(m.id)}" aria-label="Eliminar">${ico("trash")}</button></div>
-    <div class="prev">${esc(m.body)}</div></div>`).join("") : `<div class="empty">La bandeja está vacía. Pega un correo a la izquierda.</div>`;
-}
-$("#mails").addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return;
-  if (b.dataset.read) { const m = S.emails.find(x => x.id === b.dataset.read); if (m) { updDoc("emails", m.id, { read: !m.read }); Sfx.play("toque"); } }
-  if (b.dataset.rmmail) { delDoc("emails", b.dataset.rmmail); Sfx.play("borrar"); } });
-$("#mailForm").addEventListener("submit", async e => { e.preventDefault();
-  await addDoc("emails", { from: $("#mFrom").value.trim(), subject: $("#mSubj").value.trim(), body: $("#mBody").value.trim(), read: false });
-  $("#mailForm").reset(); toast("Correo guardado.", "ok", "guardar"); });
-let found = [];
-$("#mailScan").addEventListener("click", async () => {
-  if (!AI.ok) { toast("Entra con tu cuenta para usar la IA.", "warn", "error"); return; }
-  const unread = S.emails.filter(m => !m.read).slice(0, 20); if (!unread.length) { toast("No hay correos sin leer.", "warn"); return; }
-  const btn = $("#mailScan"); btn.disabled = true; $("#found").innerHTML = '<div class="muted">Leyendo correos…</div>';
-  try {
-    const r = await askJSON(`Hoy es ${TODAY()} (${fmtDayY(NOW())}). Lee estos correos y extrae cada cita, reunión, vencimiento o compromiso con fecha de hoy en adelante. Devuelve SOLO JSON: {"items":[{"title":string,"type":"cita"|"compromiso"|"viaje"|"llamada"|"personal","date":"YYYY-MM-DD","time":"HH:MM" o "","municipio":municipio colombiano o "","source":remitente}]}. Si no hay ninguno, items vacío.
-Correos: ${JSON.stringify(unread.map(m => ({ de: m.from, asunto: m.subject, texto: String(m.body || "").slice(0, 1200) })))}`);
-    found = (r && Array.isArray(r.items)) ? r.items.filter(x => x && x.title && /^\d{4}-\d{2}-\d{2}$/.test(String(x.date)) && String(x.date) >= TODAY()) : [];
-    Sfx.play("respuesta");
-  } catch (e) { found = []; $("#found").innerHTML = `<div class="muted">${esc(aiErr(e))}</div>`; btn.disabled = false; Sfx.play("error"); return; }
-  btn.disabled = false; renderFound();
-});
-function renderFound() {
-  $("#found").innerHTML = found.length ? `<h3>Compromisos encontrados</h3>` + found.map((x, i) => `<div class="found"><div style="min-width:0"><div style="font-weight:700">${esc(x.title)}</div><div class="muted" style="font-size:.8rem">${esc(fmtShort(parseYmd(x.date)))} ${x.time ? "· " + fmtTime(x.time) : ""} ${x.municipio ? "· " + esc(x.municipio) : ""} · de ${esc(x.source || "")}</div></div>${x.added ? '<span class="st" style="--c:var(--ok)">Agregado</span>' : `<button class="btn sm primary" data-addfound="${i}">${ico("plus")}Agregar</button>`}</div>`).join("")
-    : `<div class="muted">No encontré fechas futuras en los correos sin leer.</div>`;
-}
-$("#found").addEventListener("click", async e => {
-  const b = e.target.closest("[data-addfound]"); if (!b) return; const x = found[+b.dataset.addfound]; const m = x.municipio ? findMuni(x.municipio) : null;
-  await addDoc("events", { title: String(x.title), type: TYPES[x.type] ? x.type : "compromiso", date: x.date, time: x.time || "", duration: 60, ...locOf(m), place: "", contact: String(x.source || ""), notes: "Detectado en correo", done: false });
-  x.added = true; renderFound(); toast("Agregado al calendario.", "ok", "guardar");
-});
 
 /* ───────────────────────── Notificaciones al celular (Web Push) ─────────────────────────
    Igual que en Mis Deudores: la función "cronova-avisos" de Supabase revisa cada 5 minutos
@@ -1197,16 +1150,13 @@ function renderSettings() {
       <div class="r">${pushEstado === "on" ? `<button class="btn sm" id="pPushTest">${ico("campana")}Enviar prueba</button><button class="btn sm ghost" id="pPushOff">Desactivar</button>` : `<button class="btn sm primary" id="pPushOn">${ico("campana")}Activar notificaciones</button>`}</div></div>
     <div class="set-row"><div class="l"><b>Resumen de tus citas del día</b><span>Todas tus citas de hoy en una sola notificación.</span></div><div class="r"><input class="in" type="time" id="pBrief" value="${esc(PREFS.horaResumen)}" style="width:130px">${sw("pPushDia", PREFS.pushDiario)}</div></div>
     <div class="set-row"><div class="l"><b>Aviso antes de cada cita</b><span>Con la cita a la que tienes que ir.</span></div><div class="r"><select class="in" id="pAntes" style="width:150px">${[15, 30, 45, 60, 90].map(m => `<option value="${m}" ${Number(PREFS.avisoAntes) === m ? "selected" : ""}>${fmtDur(m)} antes</option>`).join("")}</select>${sw("pPushAntes", PREFS.pushAntes)}</div></div>
+    <div class="set-row"><div class="l"><b>Preguntar si asististe</b><span>Una hora después de cada cita, si no la marcaste.</span></div><div class="r">${sw("pPushConf", PREFS.pushConfirmar !== false)}</div></div>
     <div class="set-row"><div class="l"><b>Avisos dentro de la app</b><span>Mensaje y sonido 1 hora y 15 minutos antes, mientras CRONOVA está abierta.</span></div><div class="r">${sw("pA60", PREFS.aviso60)}${sw("pA15", PREFS.aviso15)}</div></div>
   </div>
   <div class="card set-sec" id="s-nube"><div class="card-h"><div class="sec-t">Nube</div><span class="badge" style="--c:${S.mode === "db" ? "var(--ok)" : "var(--warn)"}"><i></i>${S.mode === "db" ? "Conectada" : "Sin conexión"}</span></div>
-    <dl class="kv"><dt>Cuenta</dt><dd>${esc(em || "—")}</dd><dt>Eventos</dt><dd>${S.events.length}</dd><dt>Correos</dt><dd>${S.emails.length}</dd><dt>Llamadas</dt><dd>${S.calls.length}</dd><dt>Por subir</dt><dd>${Object.keys(queue).length}</dd>
+    <dl class="kv"><dt>Cuenta</dt><dd>${esc(em || "—")}</dd><dt>Eventos</dt><dd>${S.events.length}</dd><dt>Por subir</dt><dd>${Object.keys(queue).length}</dd>
       <dt>Ajustes en la nube</dt><dd>${S.prefsNube === false ? "falta ejecutar supabase/02_cronova.sql" : S.prefsNube ? "sincronizados" : "—"}</dd></dl>
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px"><button class="btn sm" id="pSync">${ico("recargar")}Sincronizar ahora</button><button class="btn sm" id="pExport">${ico("descarga")}Descargar respaldo</button><button class="btn sm danger" id="pOut">${ico("salir")}Cerrar sesión</button></div>
-  </div>
-  <div class="card set-sec" id="s-correo"><div class="card-h"><div class="sec-t">Correo</div></div>
-    <div class="set-row"><div class="l"><b>Bandeja</b><span>Pegas los correos en Correo y la IA encuentra fechas y compromisos.</span></div><div class="r"><a class="btn sm" href="#correo">${ico("correo")}Abrir correo</a></div></div>
-    <div class="set-row"><div class="l"><b>Conectar Gmail</b><span>Próximo paso: leer tu bandeja sola y mandarte el resumen cada mañana.</span></div><div class="r"><span class="badge"><i></i>Próximamente</span></div></div>
   </div>
   <div class="card set-sec" id="s-ia"><div class="card-h"><div class="sec-t">Inteligencia artificial</div><span class="badge" id="aiChip"><i></i>Sin probar</span></div>
     <div class="set-row"><div class="l"><b>Estado de la IA</b><span>Usa la función orbita-ia de tu Supabase con tu clave de Anthropic.</span></div><div class="r"><button class="btn sm" id="pAiTest">${ico("ia")}Probar conexión</button></div></div>
@@ -1239,8 +1189,9 @@ function renderSettings() {
   $("#pPushDia").onchange = e => savePrefs({ pushDiario: e.target.checked }, true);
   $("#pAntes").onchange = e => { savePrefs({ avisoAntes: +e.target.value }, true); toast("Te avisaré " + fmtDur(+e.target.value) + " antes de cada cita.", "ok", "toque"); };
   $("#pPushAntes").onchange = e => savePrefs({ pushAntes: e.target.checked }, true);
+  $("#pPushConf").onchange = e => savePrefs({ pushConfirmar: e.target.checked }, true);
   $("#pSync").onclick = syncNow;
-  $("#pExport").onclick = () => { const blob = new Blob([JSON.stringify({ exportado: new Date().toISOString(), eventos: S.events, correos: S.emails, llamadas: S.calls, ajustes: PREFS }, null, 2)], { type: "application/json" });
+  $("#pExport").onclick = () => { const blob = new Blob([JSON.stringify({ exportado: new Date().toISOString(), eventos: S.events, ajustes: PREFS }, null, 2)], { type: "application/json" });
     const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "cronova-respaldo-" + TODAY() + ".json"; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); toast("Respaldo descargado.", "ok", "guardar"); };
   $("#pOut").onclick = async () => { if (supa) await supa.auth.signOut(); };
   $("#pAiTest").onclick = async () => { const chip = $("#aiChip"); chip.style.setProperty("--c", "var(--acc)"); chip.innerHTML = "<i></i>Probando…";
@@ -1257,7 +1208,7 @@ const warned = new Set(lsGet("cronova.avisados", []));
 function tickReminders() {
   const now = NOW();
   S.events.forEach(e => {
-    if (e.done || !e.time) return; const m = (evStart(e) - now) / 6e4;
+    if (e.done || e.missed || !e.time) return; const m = (evStart(e) - now) / 6e4;
     [[60, PREFS.aviso60], [15, PREFS.aviso15]].forEach(([th, on]) => { const k = e.id + ":" + th + ":" + e.date + e.time;
       if (on && m > 0 && m <= th && !warned.has(k)) { warned.add(k); lsSet("cronova.avisados", [...warned].slice(-200));
         const L = evLoc(e); const msg = `En ${Math.round(m)} min: ${e.title}${L ? " · " + L.name : ""}${e.place ? " · " + e.place : ""}`;
@@ -1273,16 +1224,16 @@ function renderAll() {
   if (current === "inicio") renderInicio();
   if (current === "agenda") renderAgenda();
   if (current === "mapa" && (MAP || mapFailed)) renderMapPanel();
-  if (current === "llamadas") renderCalls();
-  if (current === "correo") renderMail();
   if (current === "asistente") renderChat();
   if (current === "ajustes") renderSettings();
 }
 
 /* ───────────────────────── Arranque ───────────────────────── */
+["gesturestart", "gesturechange"].forEach(t => document.addEventListener(t, e => e.preventDefault(), { passive: false }));
+let lastTouchEnd = 0;
+document.addEventListener("touchend", e => { const n = Date.now(); if (n - lastTouchEnd < 320 && !e.target.closest("input,textarea,select,#mapCanvas")) e.preventDefault(); lastTouchEnd = n; }, { passive: false });
 applyPrefs();
 tickClock();
-if (canSpeak) $("#speakBrief").hidden = false;
 setupDictation();
 loadGeo().then(() => { route(); renderAll(); });
 route();

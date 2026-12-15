@@ -25,6 +25,7 @@ Tu centro de mando personal: agenda, alertas, resumen de la mañana, asistente c
 | `sw.js` | Guarda la app para que abra rápido y sin internet (no guarda tus datos) |
 | `supabase/01_orbita.sql` | Crea las tablas, las reglas de seguridad y el historial |
 | `supabase/02_cronova.sql` | Permite guardar tus Ajustes en la nube (nombre, casa, colores) |
+| `supabase/04_cronova_borrar.sql` | Borrado real: lo que eliminas se borra por completo de la nube |
 | `supabase/03_cronova_avisos.sql` | Notificaciones al celular: tablas y revisión automática cada 5 minutos |
 | `supabase/functions/cronova-avisos/index.ts` | Envía las notificaciones (resumen del día y aviso antes de cada cita) |
 | `supabase/functions/orbita-ia/index.ts` | Conecta la app con la IA de Claude. Tu clave de Anthropic vive solo ahí |
@@ -101,11 +102,20 @@ Te llegan aunque CRONOVA esté cerrada:
 
 > Si cambias el archivo `index.ts` de la función, vuelve a abrir **Edge Functions → cronova-avisos → Code**, pega el código nuevo y pulsa **Deploy**.
 
+## PASO 7: Borrado real
+
+Para que lo que eliminas en CRONOVA se borre por completo de la nube (sin dejar copias guardadas):
+1. **SQL Editor → New query**, pega todo el contenido de `supabase/04_cronova_borrar.sql` y pulsa **Run**.
+2. Al final debe aparecer la regla `orb borrar mios`.
+
+Al eliminar una cita tienes 6 segundos para tocar **Deshacer**; después se borra de verdad en todos tus dispositivos.
+
 ## Reglas de la agenda
 
 - Solo se agenda de **hoy en adelante**, hasta el **31 de diciembre del año siguiente**. Los días que ya pasaron se ven rayados y no se pueden elegir.
 - La fecha y la hora se actualizan solas, y el saludo cambia según la hora: buenos días, buenas tardes o buenas noches.
-- Tu nombre y tu casa se cambian en **Ajustes → Perfil y casa**.
+- Tu nombre y tu casa se cambian en **Ajustes → Perfil y lugares**.
+- Cuando una cita ya pasó y no la marcaste, aparece en **rojo** como *sin confirmar*. Marca **Sí asistí** o **No asistí**; las no asistidas quedan en rojo en tu agenda y en el resumen del mes.
 
 ## Cómo se protegen tus datos
 
