@@ -20,6 +20,9 @@ const fmtDay = d => d.toLocaleDateString("es-CO", { weekday: "long", day: "numer
 const fmtDayY = d => d.toLocaleDateString("es-CO", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
 const fmtShort = d => d.toLocaleDateString("es-CO", { weekday: "short", day: "numeric", month: "short" }).replace(/\./g, "");
 const fmtTime = t => { if (!t) return "Todo el día"; const [h, m] = t.split(":").map(Number); return ((h % 12) || 12) + ":" + pad(m) + (h >= 12 ? " p. m." : " a. m."); };
+const finDe = (t, min) => { const [h, m] = String(t || "0:0").split(":").map(Number); const x = ((h * 60 + m + (Number(min) || 60)) % 1440 + 1440) % 1440; return fmtTime(pad(Math.floor(x / 60)) + ":" + pad(x % 60)); };
+const horaCorta = t => { if (!t) return ""; const [h, m] = t.split(":").map(Number); return ((h % 12) || 12) + (m ? ":" + pad(m) : "") + (h >= 12 ? "pm" : "am"); };
+const horaBloque = t => { if (!t) return "—"; const [h, m] = t.split(":").map(Number); return `${(h % 12) || 12}:${pad(m)}<small class="ap">${h >= 12 ? "p. m." : "a. m."}</small>`; };
 const fmtClock = d => { const h = d.getHours(); return ((h % 12) || 12) + ":" + pad(d.getMinutes()); };
 const fmtDur = min => { min = Math.round(min); if (min < 60) return min + " min"; const h = Math.floor(min / 60), m = min % 60; return h + " h" + (m ? " " + m + " min" : ""); };
 const fmtKm = km => !km ? "0 km" : km < 10 ? km.toFixed(1).replace(".", ",") + " km" : Math.round(km).toLocaleString("es-CO") + " km";
@@ -482,8 +485,36 @@ function markDone(id) {
 }
 function markMissed(id) {
   const e = S.events.find(x => x.id === id); if (!e) return; Haptic.error();
-  updDoc("events", id, { done: false, missed: true });
-  toast(`Marcada como no asistida: ${e.title}`, "bad", "borrar", { label: "Deshacer", fn: () => updDoc("events", id, { missed: false }) });
+  updDoc("events", id, { done: false, missed: true }); noCumplida(e);
+}
+/* Aviso al no cumplir: sin regaños, con la opción de reagendar */
+function noCumplida(e) {
+  const old = $(".celebrate"); if (old) old.remove();
+  const n = NOW(), st = monthStats(n.getFullYear(), n.getMonth());
+  const closed = st.ok + st.no, pct = closed ? Math.round(st.ok / closed * 100) : 0;
+  const nom = (PREFS.nombre || "").split(" ")[0];
+  const frases = ["Mañana es otra oportunidad.", "Lo importante es retomarla.", "Un tropiezo no cambia tu racha de esfuerzo.", "Reagéndala y sigue adelante."];
+  const el = document.createElement("div"); el.className = "celebrate miss"; el.setAttribute("role", "status");
+  el.innerHTML = `<div class="cel-card">
+    <svg class="cel-check miss-x" viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="28" pathLength="100"/><path d="M23 23l18 18M41 23L23 41" pathLength="100"/></svg>
+    <div class="cel-t">No pasa nada${nom ? ", " + esc(nom) : ""}</div>
+    <div class="cel-ev">${esc(e.title)} quedó como <b style="color:var(--bad)">no asistida</b>.</div>
+    <div class="miss-f">${frases[Math.floor(Math.random() * frases.length)]}</div>
+    <div class="cel-stats"><div class="mix cel-mix"><i style="--c:var(--ok);flex-grow:${st.ok || 0.001}"></i><i style="--c:var(--bad);flex-grow:${st.no || 0.001}"></i><i style="--c:var(--border2);flex-grow:${st.pend + st.fut || 0.001}"></i></div>
+      <span>Este mes: <b>${st.ok}</b> ${st.ok === 1 ? "cumplida" : "cumplidas"} · <b>${st.no}</b> ${st.no === 1 ? "no asistida" : "no asistidas"}${closed ? ` · <b>${pct}%</b> de asistencia` : ""}</span></div>
+    <div class="miss-btns"><button class="btn primary" type="button" data-m="re">${ico("agenda")}Reagendar</button><button class="btn" type="button" data-m="ok">Entendido</button></div>
+    <button class="btn ghost sm" type="button" data-m="undo">Deshacer</button></div>`;
+  document.body.appendChild(el); Sfx.play("toque");
+  let t = 0; const close = () => { clearTimeout(t); if (!el.isConnected) return; el.classList.add("out"); setTimeout(() => el.remove(), 220); };
+  el.addEventListener("click", ev => {
+    const b = ev.target.closest("[data-m]"); if (!b && ev.target !== el) return;
+    close(); const m = b && b.dataset.m;
+    if (m === "undo") { updDoc("events", e.id, { missed: false }); Haptic.tap(); }
+    else if (m === "re") setTimeout(() => { const L = evLoc(e); const pr = { title: e.title, type: e.type, place: e.place || "", contact: e.contact || "", notes: e.notes || "", duration: e.duration || 60, time: e.time || "09:00" };
+      if (L) pr.muni = { n: L.name, d: L.dept, lat: L.lat, lon: L.lon, sub: L.sub || "" }; openEventSheet(null, pr); }, 240);
+  });
+  el.querySelector(".cel-card").addEventListener("pointerenter", () => clearTimeout(t));
+  t = setTimeout(close, 9000);
 }
 function markPending(id) { updDoc("events", id, { done: false, missed: false }); Haptic.tap(); Sfx.play("toque"); }
 
@@ -578,7 +609,7 @@ function updateCountdown() {
 }
 function tlItem(e, withDate) {
   const L = evLoc(e); const st = stOf(e);
-  return `<div class="tl-item st-${st}" style="--c:${st === "no" || st === "pend" ? "var(--bad)" : tColor(e.type)}"><div class="tl-time">${e.time || "—"}${withDate ? `<small>${esc(fmtShort(evStart(e)))}</small>` : ""}</div>
+  return `<div class="tl-item st-${st}" style="--c:${st === "no" || st === "pend" ? "var(--bad)" : tColor(e.type)}"><div class="tl-time">${horaBloque(e.time)}${withDate ? `<small>${esc(fmtShort(evStart(e)))}</small>` : ""}</div>
     <div class="tl-body" data-open="${esc(e.id)}"><div class="t">${esc(e.title)}</div><div class="s">${esc(TYPES[e.type] || "")}${L ? " · " + esc(L.name) : ""}${e.place ? " · " + esc(e.place) : ""}</div>${ST_LABEL[st] ? stBadge(e) : ""}</div>
     ${st === "ok" ? `<button class="icon-btn on-ok" data-undo="${esc(e.id)}" aria-label="Marcar pendiente" title="Cumplida · toca para deshacer">${ico("check")}</button>`
       : st === "no" ? `<button class="icon-btn on-no" data-undo="${esc(e.id)}" aria-label="Quitar no asistida" title="No asististe · toca para deshacer">${ico("x")}</button>`
@@ -648,7 +679,7 @@ function renderAgenda() {
     const ds = ymd(d), out = d.getMonth() !== m, evs = onDay(ds), past = isPastDay(ds), we = i % 7 > 4;
     html += `<div class="day ${out ? "out" : ""} ${ds === t ? "today" : ""} ${ds === selDay ? "sel" : ""} ${past ? "past" : ""} ${we ? "we" : ""}" ${out ? 'aria-hidden="true"' : `data-day="${ds}" role="button" tabindex="0"`} aria-label="${esc(fmtDay(d))}${past ? " (ya pasó)" : ""}, ${evs.length} eventos">
       <span class="n"><b>${d.getDate()}</b>${ds === t ? "<small>Hoy</small>" : evs.some(e => stOf(e) === "pend" || stOf(e) === "no") ? '<em class="alert-dot" title="Cita sin confirmar o no asistida"></em>' : ""}</span>
-      ${evs.slice(0, 3).map(e => `<span class="ev st-${stOf(e)}" style="--c:${dotColor(e)};color:${dotColor(e)}">${esc((e.time ? e.time + " " : "") + e.title)}</span>`).join("")}
+      ${evs.slice(0, 3).map(e => `<span class="ev st-${stOf(e)}" style="--c:${dotColor(e)};color:${dotColor(e)}">${esc((e.time ? horaCorta(e.time) + " " : "") + e.title)}</span>`).join("")}
       ${evs.length > 3 ? `<span class="more">+${evs.length - 3} más</span>` : ""}
       ${!past && !out ? `<button type="button" class="add-mini" data-new data-newdate="${ds}" aria-label="Agendar el ${esc(fmtDay(d))}">${ico("plus")}</button>` : ""}
       ${evs.length && !past ? `<span class="load"><i style="width:${Math.round(evs.length / maxDay * 100)}%"></i></span>` : ""}</div>`;
@@ -724,7 +755,7 @@ function feedEvent(e) {
   const soon = !e.done && e.date === TODAY() && e.time ? Math.round((evStart(e) - NOW()) / 6e4) : null;
   const st = stOf(e);
   return `<button type="button" class="fev st-${st}" data-open="${esc(e.id)}" style="--c:${dotColor(e)}">
-    <div class="tm"><b>${e.time || "—"}</b><span>${e.time ? fmtDur(Number(e.duration) || 60) : "todo el día"}</span></div>
+    <div class="tm"><b>${horaBloque(e.time)}</b><span>${e.time ? fmtDur(Number(e.duration) || 60) : "todo el día"}</span></div>
     <div class="mid">${tIco(e.type)}<div style="min-width:0"><div class="ttl">${esc(e.title)}</div><div class="sub">${esc(TYPES[e.type] || "Cita")}${L ? " · " + esc(locLabel(L)) : ""}${e.place ? " · " + esc(e.place) : ""}</div></div></div>
     <div class="chips">${ST_LABEL[st] ? stBadge(e) : soon != null && soon > 0 && soon < 180 ? `<span class="badge" style="--c:var(--bad)"><i></i>en ${fmtDur(soon)}</span>` : dl > 1 ? `<span class="badge"><i></i>en ${dl} días</span>` : ""}${away ? `<span class="badge" style="--c:var(--t-viaje)">${ico("carro")}Fuera de casa</span>` : ""}</div></button>`;
 }
@@ -839,8 +870,8 @@ function openEventSheet(e, preset) {
       <div class="ef-types" role="group" aria-label="Tipo">${Object.entries(TYPES).map(([k, v]) => `<button type="button" class="ef-type" data-type="${k}" style="--c:${tColor(k)}" aria-pressed="${type === k}"><span>${ico(TICO[k])}</span>${v}</button>`).join("")}</div>
       <section class="ef-sec"><div class="ef-lbl">${ico("agenda")}Cuándo</div>
         <div class="ef-days" id="efDays">${days.map(dayChip).join("")}<label class="ef-day ef-other" id="efOther"><span>Otra</span><b>${ico("agenda")}</b><small>fecha</small><input type="date" id="fDate" min="${minD}" max="${MAXDATE()}" value="${esc(d.date)}" aria-label="Elegir otra fecha"></label></div>
-        <div class="ef-row"><label class="ef-time" id="efTimeBox">${ico("reloj")}<input type="time" id="fTime" value="${esc(d.time || "09:00")}" aria-label="Hora"></label>
-          <div class="seg ef-dur" role="group" aria-label="Duración">${[30, 60, 120, 240].map(m => `<button type="button" data-dur="${m}" aria-pressed="${dur === m}">${fmtDur(m)}</button>`).join("")}</div></div>
+        <div class="ef-row"><div class="ef-col"><span class="ef-mini">Hora</span><label class="ef-time" id="efTimeBox">${ico("reloj")}<input type="time" id="fTime" value="${esc(d.time || "09:00")}" aria-label="Hora"></label></div>
+          <div class="ef-col ef-colw"><span class="ef-mini">Dura <i id="efEnd"></i></span><div class="seg ef-dur" role="group" aria-label="Cuánto dura">${[30, 60, 120, 240].map(m => `<button type="button" data-dur="${m}" aria-pressed="${dur === m}">${fmtDur(m)}</button>`).join("")}</div></div></div>
         <label class="ef-check"><span class="switch"><input type="checkbox" id="fAllDay" ${sinHora ? "checked" : ""}><span></span></span>Todo el día (sin hora)</label>
       </section>
       ${editing ? (serie.length > 1 ? `<section class="ef-sec"><div class="ef-lbl">${ico("recargar")}Se repite · ${serie.length} citas</div>
@@ -884,7 +915,8 @@ function openEventSheet(e, preset) {
     const v = $("#fDate").value; const box = $("#efSum"); if (!box || !v) return;
     const n = !editing && rep !== "no" ? serieDates(v, rep, hasta).length : 0;
     if ($("#efCount")) $("#efCount").textContent = n ? `Se crearán ${n} citas` : "";
-    box.innerHTML = `<span class="ef-dot" style="--c:${tColor(type)}"></span><b>${esc(cap1(relDay(v) || fmtShort(parseYmd(v))))}</b>${sinHora ? " · todo el día" : " · " + fmtTime($("#fTime").value)}${!sinHora ? " · " + fmtDur(dur) : ""}${muni ? " · " + esc(muni.n) : ""}${n ? ` · <span class="ef-rep">${ico("recargar")}${n}</span>` : ""}${scope === "sig" ? ` · <span class="ef-rep">${ico("recargar")}esta y siguientes</span>` : ""}`;
+    if ($("#efEnd")) $("#efEnd").textContent = sinHora || !$("#fTime").value ? "" : "· termina " + finDe($("#fTime").value, dur);
+    box.innerHTML = `<span class="ef-dot" style="--c:${tColor(type)}"></span><b>${esc(cap1(relDay(v) || fmtShort(parseYmd(v))))}</b>${sinHora ? " · todo el día" : " · " + fmtTime($("#fTime").value) + " a " + finDe($("#fTime").value, dur)}${muni ? " · " + esc(muni.n) : ""}${n ? ` · <span class="ef-rep">${ico("recargar")}${n}</span>` : ""}${scope === "sig" ? ` · <span class="ef-rep">${ico("recargar")}esta y siguientes</span>` : ""}`;
   }
   let pv = 0;
   function preview() {

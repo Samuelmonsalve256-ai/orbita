@@ -959,3 +959,23 @@ input[type=date].in, input[type=time].in{ -webkit-appearance:none; appearance:no
   .sp-ring,.sp-bar{ display:none; }
 }
 html.no-motion .sp-tile,html.no-motion .sp-word span,html.no-motion .sp-tag,html.no-motion .sp-arc,html.no-motion .sp-dot{ animation:none !important; opacity:1; transform:none; filter:none; stroke-dashoffset:0; }
+/* Hora y duración con título */
+.ef-col{ display:flex; flex-direction:column; gap:6px; }
+.ef-colw{ flex:1; min-width:220px; }
+.ef-mini{ font-size:.72rem; font-weight:800; letter-spacing:.06em; text-transform:uppercase; color:var(--text3); padding-left:2px; }
+.ef-mini i{ font-style:normal; text-transform:none; letter-spacing:0; font-weight:700; color:var(--acc); }
+.ef-colw .ef-dur{ height:48px; }
+/* Horas en formato normal */
+small.ap{ font-size:.62em; font-weight:700; margin-left:2px; color:var(--text3); white-space:nowrap; }
+.tl-time small.ap{ display:inline; margin-top:0; }
+/* Aviso al no cumplir */
+.celebrate.miss .cel-card{ padding-top:28px; }
+.miss-x circle{ fill:var(--bad-bg); stroke:var(--bad); stroke-width:4; stroke-dasharray:100; stroke-dashoffset:100; animation:cDraw .6s .1s var(--ease) forwards; }
+.miss-x path{ fill:none; stroke:var(--bad); stroke-width:5.5; stroke-linecap:round; stroke-dasharray:100; stroke-dashoffset:100; animation:cDraw .45s .55s var(--ease) forwards; }
+.celebrate.miss .cel-card{ animation-name:missIn; }
+@keyframes missIn{ 0%{ opacity:0; transform:translateY(10px) scale(.96); } 60%{ transform:translateX(-4px); } 75%{ transform:translateX(3px); } 100%{ opacity:1; transform:none; } }
+.miss-f{ font-size:.92rem; color:var(--text2); font-style:italic; }
+.miss-btns{ display:flex; gap:8px; width:100%; }
+.miss-btns .btn{ flex:1; }
+.fev .tm{ min-width:66px; } .fev .tm b{ white-space:nowrap; } .tl-time{ white-space:nowrap; }
+.ef-foot{ z-index:5; }
