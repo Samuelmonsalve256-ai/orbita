@@ -112,6 +112,23 @@ const Sfx = (() => {
 })();
 document.addEventListener("pointerdown", () => Sfx.unlock(), { once: true });
 
+/* ───────────────────────── Vibración ─────────────────────────
+   En iPhone (iOS 18 o más) usa el toque del interruptor nativo; en Android, la vibración. */
+const Haptic = (() => {
+  let lbl = null;
+  function tick() {
+    if (PREFS.vibrar === false) return;
+    try {
+      if (navigator.vibrate && !/iPhone|iPad/.test(navigator.userAgent)) { navigator.vibrate(10); return; }
+      if (!lbl) { const i = document.createElement("input"); i.type = "checkbox"; i.setAttribute("switch", ""); i.id = "hpt"; i.hidden = true;
+        lbl = document.createElement("label"); lbl.htmlFor = "hpt"; lbl.hidden = true; document.body.append(i, lbl); }
+      lbl.click();
+    } catch (e) {}
+  }
+  return { tap: tick, success() { tick(); if (navigator.vibrate && !/iPhone|iPad/.test(navigator.userAgent) && PREFS.vibrar !== false) navigator.vibrate([10, 60, 18]); else setTimeout(tick, 110); },
+    error() { tick(); setTimeout(tick, 90); setTimeout(tick, 180); } };
+})();
+
 /* ───────────────────────── Avisos y hojas ───────────────────────── */
 function toast(msg, kind, sound, action) {
   const t = document.createElement("div"); t.className = "toast " + (kind || "");
@@ -323,15 +340,26 @@ async function push(row) { queue[row.coleccion + "/" + row.id] = row; saveQueue(
 function rowFor(coll, item, deleted) { const { id, ...data } = item; return { coleccion: coll, id, data, deleted_at: deleted ? new Date().toISOString() : null }; }
 function invalidateMonths(coll) { if (coll === "events") { monthKm = {}; monthWarn = {}; } }
 async function addDoc(coll, data) { invalidateMonths(coll); const id = uid(); const item = { id, ...data, createdAt: Date.now() }; S[coll].push(item); saveLocal(); renderAll(); await push(rowFor(coll, item)); return id; }
-async function updDoc(coll, id, patch) { invalidateMonths(coll); const it = S[coll].find(x => x.id === id); if (!it) return; Object.assign(it, patch); saveLocal(); renderAll(); await push(rowFor(coll, it)); }
-async function delDoc(coll, id) {
-  invalidateMonths(coll); const it = S[coll].find(x => x.id === id); if (!it) return;
-  S[coll] = S[coll].filter(x => x.id !== id); saveLocal(); renderAll();
-  const { id: _i, ...data } = it; const op = { op: "del", coleccion: coll, id, at: Date.now(), data };
-  queue[coll + "/" + id] = op; saveQueue(); setSync();
-  toast("Cita eliminada: " + it.title, "", "borrar", { label: "Deshacer", fn: () => {
-    if (queue[coll + "/" + id] === op) delete queue[coll + "/" + id];
-    S[coll].push(it); saveLocal(); queue[coll + "/" + id] = rowFor(coll, it); saveQueue(); renderAll(); flush();
+async function updDoc(coll, id, patch, quiet) { if (!quiet) invalidateMonths(coll); const it = S[coll].find(x => x.id === id); if (!it) return; Object.assign(it, patch); saveLocal(); if (!quiet) renderAll(); await push(rowFor(coll, it)); }
+async function addMany(coll, items) {
+  invalidateMonths(coll);
+  items.forEach(d => { const id = uid(); const it = { id, ...d, createdAt: Date.now() }; S[coll].push(it); queue[coll + "/" + id] = rowFor(coll, it); });
+  saveLocal(); saveQueue(); setSync(); renderAll(); await flush();
+}
+async function updMany(coll, pairs) {
+  invalidateMonths(coll);
+  pairs.forEach(([id, patch]) => { const it = S[coll].find(x => x.id === id); if (!it) return; Object.assign(it, patch); queue[coll + "/" + id] = rowFor(coll, it); });
+  saveLocal(); saveQueue(); setSync(); renderAll(); await flush();
+}
+async function delDoc(coll, id) { return delMany(coll, [id]); }
+async function delMany(coll, ids) {
+  invalidateMonths(coll); const items = S[coll].filter(x => ids.includes(x.id)); if (!items.length) return;
+  S[coll] = S[coll].filter(x => !ids.includes(x.id)); saveLocal();
+  const ops = items.map(it => { const { id, ...data } = it; const op = { op: "del", coleccion: coll, id, at: Date.now(), data }; queue[coll + "/" + id] = op; return op; });
+  saveQueue(); setSync(); renderAll();
+  toast(items.length === 1 ? "Cita eliminada: " + items[0].title : items.length + " citas eliminadas", "", "borrar", { label: "Deshacer", fn: () => {
+    ops.forEach((op, i) => { const k = coll + "/" + op.id; if (queue[k] === op) delete queue[k]; S[coll].push(items[i]); queue[k] = rowFor(coll, items[i]); });
+    saveLocal(); saveQueue(); renderAll(); flush();
   } });
   setTimeout(flush, UNDO_MS + 300);
 }
@@ -372,7 +400,7 @@ async function onLogin(s) {
   session = s; $("#login").hidden = true;
   try { await flush(); await loadAll(); S.mode = "db"; saveLocal(); if (!gotPrefs) pushPrefs(); }
   catch (e) { console.warn(e); S.mode = "local"; toast("No pude leer la nube. Te muestro la copia guardada en este equipo.", "bad"); }
-  renderAll();
+  renderAll(); setTimeout(fillTravel, 2500);
   if (channel) supa.removeChannel(channel);
   channel = supa.channel("cronova-" + s.user.id)
     .on("postgres_changes", { event: "*", schema: "public", table: "orb_items", filter: "user_id=eq." + s.user.id }, p => { if (p.eventType === "DELETE" && p.old && p.old.id) { applyRow({ ...p.old, coleccion: p.old.coleccion || "events", __borrado: true }); saveLocal(); renderAll(); return; }
@@ -397,7 +425,7 @@ async function initStore() {
 }
 
 /* ───────────────────────── Navegación y barra superior ───────────────────────── */
-const VIEWS = ["inicio", "agenda", "mapa", "asistente", "ajustes"];
+const VIEWS = ["inicio", "agenda", "reportes", "mapa", "asistente", "ajustes"];
 let current = "inicio";
 function route() {
   const h = (location.hash || "").slice(1); const prev = current;
@@ -449,15 +477,15 @@ function monthStats(y, m) {
   const c = { total: ev.length, ok: 0, no: 0, pend: 0, fut: 0 }; ev.forEach(e => c[stOf(e)]++); return c;
 }
 function markDone(id) {
-  const e = S.events.find(x => x.id === id); if (!e) return;
+  const e = S.events.find(x => x.id === id); if (!e) return; Haptic.success();
   updDoc("events", id, { done: true, missed: false }); celebrate(e);
 }
 function markMissed(id) {
-  const e = S.events.find(x => x.id === id); if (!e) return;
+  const e = S.events.find(x => x.id === id); if (!e) return; Haptic.error();
   updDoc("events", id, { done: false, missed: true });
   toast(`Marcada como no asistida: ${e.title}`, "bad", "borrar", { label: "Deshacer", fn: () => updDoc("events", id, { missed: false }) });
 }
-function markPending(id) { updDoc("events", id, { done: false, missed: false }); Sfx.play("toque"); }
+function markPending(id) { updDoc("events", id, { done: false, missed: false }); Haptic.tap(); Sfx.play("toque"); }
 
 /* Felicitación al cumplir */
 function celebrate(e) {
@@ -491,7 +519,7 @@ function renderInicio() {
     : `Te ${restantes.length === 1 ? "queda" : "quedan"} <b>${restantes.length}</b> ${restantes.length === 1 ? "compromiso" : "compromisos"} hoy. El próximo: <b>${esc(restantes[0].title)}</b>${restantes[0].time ? " a las " + fmtTime(restantes[0].time) : ""}.`;
   const ms = monthStats(y, mo); const closed = ms.ok + ms.no;
   $("#hero").innerHTML = `<div class="hero-l"><div class="hero-date">${esc(cap1(fmtDay(now)))}</div><h1>${greetWord(now)}, ${esc((PREFS.nombre || "").split(" ")[0] || "")}</h1><p>${frase}</p></div>
-    <a class="hero-r card" href="#agenda" aria-label="Resumen del mes"><div class="hr-t">${cap1(MONTHS[mo])}</div>
+    <a class="hero-r card" href="#reportes" aria-label="Ver reportes"><div class="hr-t">${cap1(MONTHS[mo])}</div>
       <div class="hr-nums"><span><b style="color:var(--ok)">${ms.ok}</b>cumplidos</span><span><b style="color:var(--bad)">${ms.no}</b>no asistidos</span><span><b>${ms.fut + ms.pend}</b>pendientes</span></div>
       <div class="mix">${ms.total ? `<i style="--c:var(--ok);flex-grow:${ms.ok}"></i><i style="--c:var(--bad);flex-grow:${ms.no}"></i><i style="--c:var(--bad);opacity:.45;flex-grow:${ms.pend}"></i><i style="--c:var(--border2);flex-grow:${ms.fut}"></i>` : ""}</div>
       <div class="hr-s">${closed ? `${Math.round(ms.ok / closed * 100)}% de asistencia este mes` : "Aún no hay citas cerradas este mes"}</div></a>`;
@@ -573,11 +601,13 @@ document.addEventListener("click", ev => {
 });
 function confirmDelete(id) {
   const e = S.events.find(x => x.id === id); if (!e) return;
+  const sig = e.serie ? serieOf(e).filter(x => x.date >= e.date) : [];
   openSheet(`<div class="sheet-h"><div><div class="eyebrow" style="color:var(--bad)">Eliminar</div><h2>¿Eliminar esta cita?</h2></div><button class="icon-btn" data-close aria-label="Cerrar">${ico("x")}</button></div>
-    <div class="del-ev" style="--c:${tColor(e.type)}">${tIco(e.type)}<div><b>${esc(e.title)}</b><span>${esc(cap1(fmtDay(evStart(e))))} · ${fmtTime(e.time)}</span></div></div>
+    <div class="del-ev" style="--c:${tColor(e.type)}">${tIco(e.type)}<div><b>${esc(e.title)}</b><span>${esc(cap1(fmtDay(evStart(e))))} · ${fmtTime(e.time)}${e.serie ? " · se repite" : ""}</span></div></div>
     <p class="muted" style="margin:0">Se borra por completo de CRONOVA y de la nube, en todos tus dispositivos. Tendrás unos segundos para deshacerlo.</p>
-    <div class="sheet-f"><button class="btn ghost" data-close>Cancelar</button><button class="btn danger-solid" id="delOk">${ico("trash")}Eliminar</button></div>`, { label: "Eliminar cita" });
-  $("#delOk").addEventListener("click", () => { closeSheet(); delDoc("events", id); });
+    <div class="sheet-f">${sig.length > 1 ? `<button class="btn danger" id="delAll">${ico("trash")}Esta y las siguientes (${sig.length})</button>` : `<button class="btn ghost" data-close>Cancelar</button>`}<button class="btn danger-solid" id="delOk">${ico("trash")}${sig.length > 1 ? "Solo esta" : "Eliminar"}</button></div>`, { label: "Eliminar cita" });
+  $("#delOk").addEventListener("click", () => { closeSheet(); Haptic.tap(); delDoc("events", id); });
+  if ($("#delAll")) $("#delAll").addEventListener("click", () => { closeSheet(); Haptic.tap(); delMany("events", sig.map(x => x.id)); });
 }
 
 /* ───────────────────────── AGENDA ───────────────────────── */
@@ -668,6 +698,7 @@ function openEventDetail(e) {
         : st === "pend" ? `<div class="st-banner no">${ico("alerta")}<div><b>Esta cita ya pasó y no la has confirmado</b><span>¿Asististe?</span></div></div>`
         : st === "ok" ? `<div class="st-banner ok">${ico("check")}<div><b>Cumplida</b><span>¡Bien hecho!</span></div></div>` : `<div class="count" id="dCount"></div>`}
       <div class="kv-list">${L ? `<div>${ico("pin")}<span>${esc(locLabel(L))}${e.place ? "<br><span class='muted'>" + esc(e.place) + "</span>" : ""}</span></div>` : ""}
+        ${e.serie ? `<div>${ico("recargar")}<span>${esc(REP[e.rep] || "Se repite")} · ${serieOf(e).length} citas en la serie</span></div>` : ""}
         ${e.contact ? `<div>${ico("perfil")}<span>${esc(e.contact)}</span></div>` : ""}${e.notes ? `<div>${ico("edit")}<span>${esc(e.notes)}</span></div>` : ""}
         ${L && !sameLoc(L, homeLoc()) && st === "fut" ? `<div>${ico("carro")}<span id="dTrip">Calculando desde tu casa…</span></div>` : ""}
         ${!L && !e.contact && !e.notes ? `<div>${ico("info")}<span class="muted">Sin lugar ni notas.</span></div>` : ""}</div>
@@ -725,77 +756,209 @@ $("#vwMes").addEventListener("click", () => { agView = "mes"; renderAgenda(); })
 $("#vwLista").addEventListener("click", () => { agView = "lista"; renderAgenda(); });
 $("#feedQ").addEventListener("input", e => { feedQ = e.target.value; renderFeed(); });
 
-/* ───────────────────────── Hoja de cita ───────────────────────── */
+/* ───────────────────────── REPORTES ───────────────────────── */
+let repPer = "6m";
+const PER = { mes: ["Este mes", 1], "3m": ["3 meses", 3], "6m": ["6 meses", 6], año: ["Este año", 0] };
+function renderReportes() {
+  $("#repPer").innerHTML = Object.entries(PER).map(([k, v]) => `<button type="button" data-per="${k}" aria-pressed="${repPer === k}">${v[0]}</button>`).join("");
+  $$("#repPer [data-per]").forEach(b => b.onclick = () => { repPer = b.dataset.per; Haptic.tap(); renderReportes(); });
+  const n = NOW(); const nm = repPer === "año" ? n.getMonth() + 1 : PER[repPer][1];
+  const meses = Array.from({ length: nm }, (_, i) => new Date(n.getFullYear(), n.getMonth() - (nm - 1 - i), 1));
+  const desde = ymd(meses[0]), hasta = ymd(new Date(n.getFullYear(), n.getMonth() + 1, 0));
+  const evs = sorted().filter(e => e.date >= desde && e.date <= hasta && evStart(e) <= n);   // solo lo que ya pasó
+  const c = { ok: 0, no: 0, pend: 0 }; evs.forEach(e => { const s = stOf(e); if (c[s] != null) c[s]++; });
+  const cerradas = c.ok + c.no, pct = cerradas ? Math.round(c.ok / cerradas * 100) : null;
+  // racha: cumplidas seguidas hasta hoy (las sin confirmar no la rompen)
+  let racha = 0; for (const e of [...sorted()].reverse()) { if (evStart(e) > n) continue; const s = stOf(e); if (s === "ok") racha++; else if (s === "no") break; }
+  if (!evs.length) { $("#repBody").innerHTML = `<div class="free">${ico("barras")}<b>Aún no hay datos para este periodo</b><span>Cuando tus citas vayan pasando y las marques como cumplidas o no asistidas, aquí verás cómo te va.</span></div>`; return; }
+  const C = 2 * Math.PI * 42;
+  const kpi = `<div class="rep-kpis">
+    <div class="card rep-main"><svg class="rep-ring" viewBox="0 0 100 100" role="img" aria-label="Asistencia ${pct == null ? "sin datos" : pct + "%"}"><circle cx="50" cy="50" r="42" class="bg"/><circle cx="50" cy="50" r="42" class="fg" stroke-dasharray="${C.toFixed(1)}" stroke-dashoffset="${(C * (1 - (pct || 0) / 100)).toFixed(1)}"/></svg>
+      <div><div class="rep-big">${pct == null ? "—" : pct + "%"}</div><div class="rep-lbl">Asistencia</div><div class="rep-sub">${cerradas} ${cerradas === 1 ? "cita cerrada" : "citas cerradas"} en ${PER[repPer][0].toLowerCase()}</div></div></div>
+    <div class="card rep-k"><span class="k-ico" style="--kb:var(--ok-bg);--kc:var(--ok)">${ico("check")}</span><b style="color:var(--ok)">${c.ok}</b><span>Cumplidas</span></div>
+    <div class="card rep-k"><span class="k-ico" style="--kb:var(--bad-bg);--kc:var(--bad)">${ico("x")}</span><b style="color:var(--bad)">${c.no}</b><span>No asistidas</span></div>
+    <div class="card rep-k"><span class="k-ico" style="--kb:#fff4e5;--kc:#ea580c">${ico("llama")}</span><b>${racha}</b><span>${racha === 1 ? "Cumplida seguida" : "Cumplidas seguidas"}</span></div></div>`;
+  // Por mes (barras apiladas a escala)
+  const pm = meses.map(m => { const ev = evs.filter(e => { const d = parseYmd(e.date); return d.getFullYear() === m.getFullYear() && d.getMonth() === m.getMonth(); });
+    const o = { m, ok: 0, no: 0, pend: 0 }; ev.forEach(e => { const s = stOf(e); if (o[s] != null) o[s]++; }); o.t = o.ok + o.no + o.pend; return o; });
+  const max = Math.max(1, ...pm.map(x => x.t)); const W = 600, H = 230, top = 26, bot = 34, bw = Math.min(56, (W - 20) / pm.length * .55), step = (W - 20) / pm.length;
+  const y = v => top + (H - top - bot) * (1 - v / max);
+  let bars = ""; pm.forEach((x, i) => { const cx = 10 + step * i + step / 2; let acc = 0;
+    [["ok", "var(--ok)"], ["no", "var(--bad)"], ["pend", "#f9a8b8"]].forEach(([k, col]) => { if (!x[k]) return; const y1 = y(acc + x[k]), y0 = y(acc); bars += `<rect x="${(cx - bw / 2).toFixed(1)}" y="${y1.toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(2, y0 - y1).toFixed(1)}" rx="5" fill="${col}"><title>${cap1(MONTHS[x.m.getMonth()])}: ${x[k]} ${k === "ok" ? "cumplidas" : k === "no" ? "no asistidas" : "sin confirmar"}</title></rect>`; acc += x[k]; });
+    bars += `<text x="${cx.toFixed(1)}" y="${H - 10}" text-anchor="middle" class="ax">${MONTHS[x.m.getMonth()].slice(0, 3)}</text>${x.t ? `<text x="${cx.toFixed(1)}" y="${(y(x.t) - 6).toFixed(1)}" text-anchor="middle" class="vl">${x.t}</text>` : ""}`; });
+  const grid = [0, .5, 1].map(f => `<line x1="0" x2="${W}" y1="${y(max * f).toFixed(1)}" y2="${y(max * f).toFixed(1)}" class="gl"/>`).join("");
+  const chart = nm > 1 ? `<div class="card"><div class="card-h"><div class="sec-t">Mes a mes</div><div class="rep-leg"><span><i style="background:var(--ok)"></i>Cumplidas</span><span><i style="background:var(--bad)"></i>No asistidas</span><span><i style="background:#f9a8b8"></i>Sin confirmar</span></div></div>
+    <div class="rep-chart"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Citas por mes">${grid}${bars}</svg></div></div>` : "";
+  // Por tipo
+  const tipos = Object.keys(TYPES).map(k => { const ev = evs.filter(e => (TYPES[e.type] ? e.type : "cita") === k); const ok = ev.filter(e => e.done).length, no = ev.filter(e => e.missed).length; return { k, t: ev.length, ok, no, p: ok + no ? Math.round(ok / (ok + no) * 100) : null }; }).filter(x => x.t);
+  const porTipo = `<div class="card"><div class="card-h"><div class="sec-t">Por tipo</div></div><div class="rep-rows">${tipos.map(x => `<div class="rep-row">${tIco(x.k)}<div class="rr-t"><b>${TYPES[x.k]}</b><span>${x.t} ${x.t === 1 ? "cita" : "citas"}${x.no ? ` · <em>${x.no} no ${x.no === 1 ? "asistida" : "asistidas"}</em>` : ""}</span></div><div class="rr-bar"><i style="width:${x.p || 0}%;--c:${x.p != null && x.p < 70 ? "var(--bad)" : "var(--ok)"}"></i></div><b class="rr-p">${x.p == null ? "—" : x.p + "%"}</b></div>`).join("")}</div></div>`;
+  // Lugares y días
+  const lugares = {}; evs.forEach(e => { const L = evLoc(e); if (L && !sameLoc(L, homeLoc())) lugares[L.name] = (lugares[L.name] || 0) + 1; });
+  const top5 = Object.entries(lugares).sort((a, b) => b[1] - a[1]).slice(0, 5); const kmT = evs.reduce((s, e) => s + (Number(e.viajeKm) || 0) * 2, 0);
+  const lug = `<div class="card"><div class="card-h"><div class="sec-t">Fuera de casa</div><span class="meta">${Object.keys(lugares).length} ${Object.keys(lugares).length === 1 ? "municipio" : "municipios"}${kmT ? " · ~" + fmtKm(kmT) : ""}</span></div>
+    ${top5.length ? `<div class="rep-rows">${top5.map(([n2, v]) => `<div class="rep-row"><span class="t-ico" style="--c:var(--acc)">${ico("pin")}</span><div class="rr-t"><b>${esc(n2)}</b><span>${v} ${v === 1 ? "visita" : "visitas"}</span></div><div class="rr-bar"><i style="width:${Math.round(v / top5[0][1] * 100)}%;--c:var(--acc)"></i></div></div>`).join("")}</div>` : `<div class="dim" style="font-size:.88rem">Todas tus citas fueron en tu municipio.</div>`}</div>`;
+  const dias = [0, 0, 0, 0, 0, 0, 0]; evs.forEach(e => dias[(parseYmd(e.date).getDay() + 6) % 7]++); const dmax = Math.max(1, ...dias);
+  const sem = `<div class="card"><div class="card-h"><div class="sec-t">Tus días más ocupados</div></div><div class="rep-week">${dias.map((v, i) => `<div><span class="rw-bar"><i style="height:${Math.round(v / dmax * 100)}%"></i></span><b>${v}</b><small>${DOWS[i]}</small></div>`).join("")}</div></div>`;
+  $("#repBody").innerHTML = kpi + chart + `<div class="grid g2">${porTipo}${lug}</div>` + sem;
+}
+
+/* ───────────────────────── Hoja de cita (formulario) ─────────────────────────
+   Título, tipo, cuándo (días rápidos), hora y duración, repetir, dónde (con trayecto)
+   y detalles. Abajo, fijo, el resumen de lo que vas a agendar. */
+const REP = { no: "No se repite", semana: "Cada semana", "2semanas": "Cada 2 semanas", mes: "Cada mes", habiles: "Lunes a viernes" };
+const HASTA = { "1m": ["1 mes", 1], "3m": ["3 meses", 3], "6m": ["6 meses", 6], fin: ["Fin de año", 0] };
+function serieDates(start, rep, hasta) {
+  if (!rep || rep === "no") return [start];
+  const s = parseYmd(start); let end;
+  if (hasta === "fin") end = new Date(s.getFullYear(), 11, 31); else { end = new Date(s); end.setMonth(end.getMonth() + (HASTA[hasta] || HASTA["3m"])[1]); }
+  const max = parseYmd(MAXDATE()); if (end > max) end = max;
+  const out = []; let i = 0;
+  while (out.length < 160) {
+    let d;
+    if (rep === "semana") d = new Date(s.getFullYear(), s.getMonth(), s.getDate() + 7 * i);
+    else if (rep === "2semanas") d = new Date(s.getFullYear(), s.getMonth(), s.getDate() + 14 * i);
+    else if (rep === "mes") { const last = new Date(s.getFullYear(), s.getMonth() + i + 1, 0).getDate(); d = new Date(s.getFullYear(), s.getMonth() + i, Math.min(s.getDate(), last)); }
+    else { d = new Date(s.getFullYear(), s.getMonth(), s.getDate() + i); if (d.getDay() === 0 || d.getDay() === 6) { i++; if (d > end) break; continue; } }
+    if (d > end) break; out.push(ymd(d)); i++;
+  }
+  return out;
+}
+const serieOf = e => e && e.serie ? sorted().filter(x => x.serie === e.serie) : [];
 function openEventSheet(e, preset) {
   const editing = !!e; const d = Object.assign({ title: "", type: "cita", date: TODAY(), time: "09:00", duration: 60, place: "", contact: "", notes: "" }, preset || {}, e || {});
   if (!editing && isPastDay(d.date)) d.date = TODAY();
   let muni = e ? (() => { const l = evLoc(e); return l ? { n: l.name, d: l.dept, lat: l.lat, lon: l.lon, sub: l.sub || "" } : null; })() : (preset && preset.muni) || null;
   const minD = editing && d.date < TODAY() ? d.date : TODAY();
-  const tom = parseYmd(TODAY()); tom.setDate(tom.getDate() + 1);
-  const nm = parseYmd(TODAY()); nm.setDate(nm.getDate() + ((8 - nm.getDay()) % 7 || 7));
-  const sh = openSheet(`<div class="sheet-h"><div><div class="eyebrow">${editing ? "Editar" : "Nueva"}</div><h2>${editing ? "Editar evento" : "Agendar"}</h2></div><button class="icon-btn" data-close aria-label="Cerrar">${ico("x")}</button></div>
-    <form id="evForm" style="display:flex;flex-direction:column;gap:14px" autocomplete="off">
-      <input class="in big" id="fTitle" required placeholder="¿Qué tienes?" value="${esc(d.title)}" autofocus>
-      <div class="seg" role="group" aria-label="Tipo">${Object.entries(TYPES).map(([k, v]) => `<button type="button" class="c-${k}" data-type="${k}" aria-pressed="${d.type === k}">${v}</button>`).join("")}</div>
-      <div class="row2">
-        <label class="field"><span>Fecha</span><input class="in" id="fDate" type="date" required min="${minD}" max="${MAXDATE()}" value="${esc(d.date)}"></label>
-        <label class="field"><span>Hora</span><input class="in" id="fTime" type="time" value="${esc(d.time)}"></label>
-      </div>
-      <div class="seg" aria-label="Fechas rápidas"><button type="button" data-qd="${TODAY()}">Hoy</button><button type="button" data-qd="${ymd(tom)}">Mañana</button><button type="button" data-qd="${ymd(nm)}">Próximo lunes</button>
-        <span style="flex:1"></span>${[30, 60, 120, 240].map(m => `<button type="button" data-dur="${m}" aria-pressed="${Number(d.duration) === m}">${fmtDur(m)}</button>`).join("")}</div>
-      <div class="field"><span>¿Dónde?</span><div class="combo" id="fMuniBox"><input class="in" id="fMuni" placeholder="Municipio, pueblo, corregimiento o vereda" autocomplete="off"></div></div>
-      <div id="fTrip"></div>
-      <label class="field"><span>Lugar o dirección</span><input class="in" id="fPlace" placeholder="Clínica, oficina, dirección…" value="${esc(d.place)}"></label>
-      <label class="field"><span>Con quién</span><input class="in" id="fContact" placeholder="Nombre o teléfono" value="${esc(d.contact)}"></label>
-      <label class="field"><span>Notas</span><textarea class="in" id="fNotes" placeholder="Qué llevar, qué preparar…">${esc(d.notes)}</textarea></label>
-      <div class="sheet-f">${editing ? `<button type="button" class="btn danger" id="fDel" style="margin-right:auto">${ico("trash")}Eliminar</button>` : ""}<button type="button" class="btn ghost" data-close>Cancelar</button><button type="submit" class="btn primary">${ico("check")}${editing ? "Guardar cambios" : "Agendar"}</button></div>
-    </form>`, { label: editing ? "Editar evento" : "Nueva cita" });
-  let type = d.type, dur = Number(d.duration) || 60;
-  const combo = makeCombo($("#fMuniBox"), $("#fMuni"), m => { muni = m; Sfx.play("toque"); preview(); });
+  const serie = editing ? serieOf(e) : [];
+  let type = TYPES[d.type] ? d.type : "cita", dur = Number(d.duration) || 60, rep = "no", hasta = "3m", scope = "una", sinHora = editing && !d.time;
+  const days = Array.from({ length: 14 }, (_, i) => { const x = parseYmd(TODAY()); x.setDate(x.getDate() + i); return x; });
+  const dayChip = (x, i) => `<button type="button" class="ef-day" data-qd="${ymd(x)}"><span>${i === 0 ? "Hoy" : i === 1 ? "Mañana" : DOWS[(x.getDay() + 6) % 7]}</span><b>${x.getDate()}</b><small>${MONTHS[x.getMonth()].slice(0, 3)}</small></button>`;
+  const sh = openSheet(`<div class="sheet-h"><div><div class="eyebrow">${editing ? "Editar" : "Nueva cita"}</div><h2>${editing ? "Editar cita" : "¿Qué vas a agendar?"}</h2></div><button class="icon-btn" data-close aria-label="Cerrar">${ico("x")}</button></div>
+    <form id="evForm" class="ef" autocomplete="off" novalidate>
+      <input class="ef-title" id="fTitle" required maxlength="80" placeholder="Ej: Control médico, reunión con Andrea…" value="${esc(d.title)}" autofocus aria-label="Título">
+      <div class="ef-types" role="group" aria-label="Tipo">${Object.entries(TYPES).map(([k, v]) => `<button type="button" class="ef-type" data-type="${k}" style="--c:${tColor(k)}" aria-pressed="${type === k}"><span>${ico(TICO[k])}</span>${v}</button>`).join("")}</div>
+      <section class="ef-sec"><div class="ef-lbl">${ico("agenda")}Cuándo</div>
+        <div class="ef-days" id="efDays">${days.map(dayChip).join("")}<label class="ef-day ef-other" id="efOther"><span>Otra</span><b>${ico("agenda")}</b><small>fecha</small><input type="date" id="fDate" min="${minD}" max="${MAXDATE()}" value="${esc(d.date)}" aria-label="Elegir otra fecha"></label></div>
+        <div class="ef-row"><label class="ef-time" id="efTimeBox">${ico("reloj")}<input type="time" id="fTime" value="${esc(d.time || "09:00")}" aria-label="Hora"></label>
+          <div class="seg ef-dur" role="group" aria-label="Duración">${[30, 60, 120, 240].map(m => `<button type="button" data-dur="${m}" aria-pressed="${dur === m}">${fmtDur(m)}</button>`).join("")}</div></div>
+        <label class="ef-check"><span class="switch"><input type="checkbox" id="fAllDay" ${sinHora ? "checked" : ""}><span></span></span>Todo el día (sin hora)</label>
+      </section>
+      ${editing ? (serie.length > 1 ? `<section class="ef-sec"><div class="ef-lbl">${ico("recargar")}Se repite · ${serie.length} citas</div>
+        <div class="seg" role="group" aria-label="Aplicar cambios a"><button type="button" data-scope="una" aria-pressed="true">Solo esta</button><button type="button" data-scope="sig" aria-pressed="false">Esta y las siguientes</button></div></section>` : "") :
+      `<section class="ef-sec"><div class="ef-lbl">${ico("recargar")}Repetir</div>
+        <div class="seg" role="group" aria-label="Repetir">${Object.entries(REP).map(([k, v]) => `<button type="button" data-rep="${k}" aria-pressed="${k === rep}">${v}</button>`).join("")}</div>
+        <div class="ef-until" id="efUntil" hidden><span>Hasta</span><div class="seg" role="group" aria-label="Hasta">${Object.entries(HASTA).map(([k, v]) => `<button type="button" data-hasta="${k}" aria-pressed="${k === hasta}">${v[0]}</button>`).join("")}</div><em id="efCount"></em></div>
+      </section>`}
+      <section class="ef-sec"><div class="ef-lbl">${ico("pin")}Dónde</div>
+        <div class="combo ef-where" id="fMuniBox">${ico("buscar")}<input class="in" id="fMuni" placeholder="Municipio, pueblo o vereda" autocomplete="off" aria-label="Municipio"></div>
+        <div id="fTrip"></div>
+        <input class="in" id="fPlace" placeholder="Dirección o lugar (opcional)" value="${esc(d.place)}" aria-label="Dirección">
+      </section>
+      <details class="ef-more" ${d.contact || d.notes ? "open" : ""}><summary>${ico("plus")}Con quién y notas</summary>
+        <div class="ef-more-in"><input class="in" id="fContact" placeholder="Con quién: nombre o teléfono" value="${esc(d.contact)}" aria-label="Con quién"><textarea class="in" id="fNotes" placeholder="Qué llevar, qué preparar…" aria-label="Notas">${esc(d.notes)}</textarea></div></details>
+      <div class="sheet-f ef-foot"><div class="ef-sum" id="efSum"></div>
+        <div class="ef-btns">${editing ? `<button type="button" class="icon-btn danger-i" id="fDel" aria-label="Eliminar">${ico("trash")}</button>` : ""}<button type="button" class="btn ghost" data-close>Cancelar</button><button type="submit" class="btn primary">${ico("check")}${editing ? "Guardar" : "Agendar"}</button></div></div>
+    </form>`, { label: editing ? "Editar cita" : "Nueva cita" });
+  const combo = makeCombo($("#fMuniBox"), $("#fMuni"), m => { muni = m; Haptic.tap(); Sfx.play("toque"); preview(); });
   combo.set(muni);
-  sh.querySelectorAll("[data-type]").forEach(b => b.addEventListener("click", () => { type = b.dataset.type; sh.querySelectorAll("[data-type]").forEach(x => x.setAttribute("aria-pressed", x === b)); }));
-  sh.querySelectorAll("[data-dur]").forEach(b => b.addEventListener("click", () => { dur = +b.dataset.dur; sh.querySelectorAll("[data-dur]").forEach(x => x.setAttribute("aria-pressed", x === b)); preview(); }));
-  sh.querySelectorAll("[data-qd]").forEach(b => b.addEventListener("click", () => { $("#fDate").value = b.dataset.qd; preview(); }));
-  ["#fDate", "#fTime"].forEach(s => $(s).addEventListener("change", preview));
+  const press = (sel, el) => sh.querySelectorAll(sel).forEach(x => x.setAttribute("aria-pressed", x === el));
+  sh.querySelectorAll("[data-type]").forEach(b => b.addEventListener("click", () => { type = b.dataset.type; press("[data-type]", b); Haptic.tap(); summary(); }));
+  sh.querySelectorAll("[data-dur]").forEach(b => b.addEventListener("click", () => { dur = +b.dataset.dur; press("[data-dur]", b); Haptic.tap(); preview(); }));
+  sh.querySelectorAll("[data-qd]").forEach(b => b.addEventListener("click", () => { $("#fDate").value = b.dataset.qd; Haptic.tap(); syncDays(); preview(); }));
+  sh.querySelectorAll("[data-rep]").forEach(b => b.addEventListener("click", () => { rep = b.dataset.rep; press("[data-rep]", b); $("#efUntil").hidden = rep === "no"; Haptic.tap(); summary(); }));
+  sh.querySelectorAll("[data-hasta]").forEach(b => b.addEventListener("click", () => { hasta = b.dataset.hasta; press("[data-hasta]", b); Haptic.tap(); summary(); }));
+  sh.querySelectorAll("[data-scope]").forEach(b => b.addEventListener("click", () => { scope = b.dataset.scope; press("[data-scope]", b); summary(); }));
+  $("#fDate").addEventListener("change", () => { syncDays(); preview(); });
+  $("#fTime").addEventListener("change", preview);
+  $("#fAllDay").addEventListener("change", ev => { sinHora = ev.target.checked; $("#efTimeBox").classList.toggle("off", sinHora); $("#fTime").disabled = sinHora; preview(); });
+  $("#efTimeBox").classList.toggle("off", sinHora); $("#fTime").disabled = sinHora;
+  $("#fTitle").addEventListener("input", summary);
+  function syncDays() {
+    const v = $("#fDate").value; let hit = false;
+    sh.querySelectorAll("[data-qd]").forEach(b => { const on = b.dataset.qd === v; b.setAttribute("aria-pressed", on); if (on) hit = true; });
+    const o = $("#efOther"); o.setAttribute("aria-pressed", !hit && !!v);
+    if (!hit && v) { const x = parseYmd(v); o.querySelector("span").textContent = DOWS[(x.getDay() + 6) % 7]; o.querySelector("b").textContent = x.getDate(); o.querySelector("small").textContent = MONTHS[x.getMonth()].slice(0, 3); }
+    const sel = sh.querySelector('.ef-day[aria-pressed="true"]'); if (sel) sel.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
+  function summary() {
+    const v = $("#fDate").value; const box = $("#efSum"); if (!box || !v) return;
+    const n = !editing && rep !== "no" ? serieDates(v, rep, hasta).length : 0;
+    if ($("#efCount")) $("#efCount").textContent = n ? `Se crearán ${n} citas` : "";
+    box.innerHTML = `<span class="ef-dot" style="--c:${tColor(type)}"></span><b>${esc(cap1(relDay(v) || fmtShort(parseYmd(v))))}</b>${sinHora ? " · todo el día" : " · " + fmtTime($("#fTime").value)}${!sinHora ? " · " + fmtDur(dur) : ""}${muni ? " · " + esc(muni.n) : ""}${n ? ` · <span class="ef-rep">${ico("recargar")}${n}</span>` : ""}${scope === "sig" ? ` · <span class="ef-rep">${ico("recargar")}esta y siguientes</span>` : ""}`;
+  }
   let pv = 0;
   function preview() {
+    summary();
     const box = $("#fTrip"); if (!box) return; const tok = ++pv;
-    const draft = { date: $("#fDate").value, time: $("#fTime").value, duration: dur };
+    const draft = { date: $("#fDate").value, time: sinHora ? "" : $("#fTime").value, duration: dur };
     const parts = [];
     const clash = findClash(draft, e && e.id);
     if (clash) parts.push(`<div class="info warn">${ico("alerta")}<div>Se cruza con <b>${esc(clash.title)}</b> a las ${fmtTime(clash.time)}.</div></div>`);
     if (draft.date && draft.date < TODAY()) parts.push(`<div class="info warn">${ico("alerta")}<div>Esa fecha ya pasó. Elige hoy o un día futuro.</div></div>`);
-    box.innerHTML = parts.join("") + (muni ? `<div class="info" style="margin-top:${parts.length ? 8 : 0}px">${ico("carro")}<div class="muted">Calculando trayecto…</div></div>` : "");
+    box.innerHTML = parts.join("") + (muni ? `<div class="info">${ico("carro")}<div class="muted">Calculando el trayecto…</div></div>` : "");
     if (!muni) return;
     const from = draft.date && draft.time ? prevLocated(draft, e && e.id) : { loc: homeLoc(), ev: null };
     const to = { name: muni.n, dept: muni.d, lat: muni.lat, lon: muni.lon, sub: muni.sub };
     routeInfo(from.loc, to).then(r => {
       if (tok !== pv || !r) return;
-      let warn = "";
-      if (from.ev && draft.time && r.min) { const gap = (evStart(draft) - evEnd(from.ev)) / 6e4; if (gap < r.min) warn = `<div class="info warn" style="margin-top:8px">${ico("alerta")}<div>No alcanzas a llegar: necesitas ~${fmtDur(r.min)} desde <b>${esc(from.ev.title)}</b> y solo tienes ${fmtDur(Math.max(0, gap))}.</div></div>`; }
-      const src = from.ev ? "Desde " + esc(from.ev.title) + " (" + esc(locLabel(from.loc)) + ")" : "Desde tu casa (" + esc(locLabel(from.loc)) + ")";
-      box.innerHTML = parts.join("") + `<div class="info" style="margin-top:${parts.length ? 8 : 0}px">${ico(r.src === "vuelo" ? "avion" : "carro")}<div><b>${r.src === "local" ? "Queda en el mismo municipio" : tripText(r)}</b><br><span class="muted">${src}</span></div></div>` + warn;
+      let warn = "", salir = "";
+      if (from.ev && draft.time && r.min) { const gap = (evStart(draft) - evEnd(from.ev)) / 6e4; if (gap < r.min) warn = `<div class="info warn">${ico("alerta")}<div>No alcanzas a llegar: necesitas ~${fmtDur(r.min)} desde <b>${esc(from.ev.title)}</b> y solo tienes ${fmtDur(Math.max(0, gap))}.</div></div>`; }
+      if (r.min && draft.time && r.src !== "local") { const lv = new Date(evStart(draft).getTime() - (r.min + 15) * 6e4); salir = `<br><span class="muted">Te aviso para salir a las <b>${fmtClock(lv)} ${lv.getHours() >= 12 ? "p. m." : "a. m."}</b></span>`; }
+      const src = from.ev ? "Desde " + esc(from.ev.title) : "Desde tu casa";
+      box.innerHTML = parts.join("") + `<div class="info">${ico(r.src === "vuelo" ? "avion" : "carro")}<div><b>${r.src === "local" ? "Queda en tu mismo municipio" : tripText(r)}</b> <span class="muted">· ${src}</span>${r.src === "local" ? "" : salir}</div></div>` + warn;
     });
   }
-  preview();
+  syncDays(); preview();
   if (editing) $("#fDel").addEventListener("click", () => { closeSheet(true); confirmDelete(e.id); });
   $("#evForm").addEventListener("submit", async ev => {
     ev.preventDefault();
-    const data = { title: $("#fTitle").value.trim(), type, date: $("#fDate").value, time: $("#fTime").value, duration: dur,
-      ...locOf(muni),
+    const data = { title: $("#fTitle").value.trim(), type, date: $("#fDate").value, time: sinHora ? "" : $("#fTime").value, duration: dur, ...locOf(muni),
       place: $("#fPlace").value.trim(), contact: $("#fContact").value.trim(), notes: $("#fNotes").value.trim() };
-    if (!data.title) { $("#fTitle").focus(); Sfx.play("error"); return; }
+    if (!data.title) { $("#fTitle").focus(); $("#fTitle").classList.add("shake"); setTimeout(() => $("#fTitle").classList.remove("shake"), 500); Haptic.error(); Sfx.play("error"); return; }
     if (!data.date || (data.date < TODAY() && !(editing && data.date === e.date)) || data.date > MAXDATE()) { toast("Elige una fecha desde hoy hasta el 31 de diciembre de " + (NOW().getFullYear() + 1) + ".", "warn", "error"); return; }
     if (!editing && S.events.some(x => norm(x.title) === norm(data.title) && x.date === data.date && (x.time || "") === (data.time || ""))) { toast("Ya tienes esa misma cita ese día a esa hora.", "warn", "error"); return; }
     const btn = ev.submitter || $("#evForm button[type=submit]"); if (btn) { if (btn.disabled) return; btn.disabled = true; }
     const clash = findClash(data, e && e.id);
     try {
-      if (editing) { await updDoc("events", e.id, data); toast("Cambios guardados.", "ok", "guardar"); }
-      else { await addDoc("events", { ...data, done: false }); toast("Agendado: " + data.title + " · " + fmtShort(parseYmd(data.date)) + (data.time ? " · " + fmtTime(data.time) : ""), "ok", "guardar"); }
+      if (editing) {
+        if (scope === "sig" && e.serie) {
+          const { date, ...común } = data; const sig = serieOf(e).filter(x => x.date >= e.date);
+          await updMany("events", sig.map(x => [x.id, x.id === e.id ? data : común]));
+          toast(`Cambios guardados en ${sig.length} citas.`, "ok", "guardar");
+        } else { await updDoc("events", e.id, data); toast("Cambios guardados.", "ok", "guardar"); }
+      } else if (rep !== "no") {
+        const fechas = serieDates(data.date, rep, hasta); const sid = uid();
+        await addMany("events", fechas.map(f => ({ ...data, date: f, done: false, serie: sid, rep, repHasta: hasta })));
+        toast(`Agendado: ${data.title} · ${REP[rep].toLowerCase()} (${fechas.length} citas)`, "ok", "guardar");
+      } else {
+        await addDoc("events", { ...data, done: false });
+        toast("Agendado: " + data.title + " · " + fmtShort(parseYmd(data.date)) + (data.time ? " · " + fmtTime(data.time) : ""), "ok", "guardar");
+      }
+      Haptic.success();
       if (clash) setTimeout(() => toast("Ojo: se cruza con " + clash.title + ".", "warn"), 400);
       selDay = data.date; calM = monthStart(parseYmd(data.date)); closeSheet(); renderAll();
+      setTimeout(fillTravel, 800);
     } catch (err) { if (btn) btn.disabled = false; toast("No se pudo guardar. Revisa la conexión e intenta de nuevo.", "bad", "error"); }
   });
+}
+
+/* Tiempo de viaje guardado en cada cita fuera de casa (para el aviso "Sal ya") */
+let filling = false;
+async function fillTravel() {
+  if (filling || !MUN.length) return; filling = true;
+  try {
+    const now = NOW(), lim = new Date(now.getTime() + 21 * 864e5);
+    const evs = sorted().filter(e => e.time && !e.done && !e.missed && evStart(e) > now && evStart(e) < lim && evLoc(e));
+    for (const e of evs) {
+      const L = evLoc(e); const from = prevLocated(e, e.id);
+      const key = rKey(from.loc, L) + "|" + e.date + e.time;
+      if (e.viajeKey === key) continue;
+      if (sameLoc(L, from.loc)) { if (e.viajeMin) await updDoc("events", e.id, { viajeMin: 0, viajeKm: 0, viajeKey: key }, true); else if (e.viajeKey !== key) await updDoc("events", e.id, { viajeKey: key }, true); continue; }
+      const r = await routeInfo(from.loc, L); if (!r || r.src === "local") continue;
+      await updDoc("events", e.id, { viajeMin: Math.round(r.min), viajeKm: Math.round(r.km), viajeModo: r.src === "vuelo" ? "vuelo" : "carro", viajeDesde: from.ev ? from.ev.title : "tu casa", viajeKey: key }, true);
+    }
+  } catch (err) { console.warn(err); }
+  filling = false;
 }
 
 /* ───────────────────────── MAPA (globo) ───────────────────────── */
@@ -1117,6 +1280,127 @@ async function desactivarPush() {
 }
 async function revisarPush() { try { const sub = await pushSub(); pushEstado = sub && Notification.permission === "granted" ? "on" : "off"; } catch (e) { pushEstado = "off"; } if (current === "ajustes") renderSettings(); }
 
+/* ───────────────────────── Respaldos (carpeta privada en la nube) ───────────────────────── */
+const RB = "cronova-respaldos";
+let backups = null;
+function backupLabel(name) { const m = name.match(/(\d{4})-(\d{2})-(\d{2})(?:T(\d{2})(\d{2}))?/); if (!m) return name; const d = new Date(+m[1], +m[2] - 1, +m[3]);
+  return cap1(d.toLocaleDateString("es-CO", { weekday: "long", day: "numeric", month: "long", year: "numeric" })) + (m[4] ? " · " + fmtTime(m[4] + ":" + m[5]) : ""); }
+function bErr(error) { return /not found|Bucket/i.test(error && error.message || "") ? "Falta crear la carpeta de respaldos en Supabase (ejecuta supabase/05_cronova_respaldos.sql)." : "No pude leer los respaldos: " + ((error && error.message) || "error"); }
+async function listBackups() {
+  if (!supa || !session) return;
+  const { data, error } = await supa.storage.from(RB).list(session.user.id, { limit: 50, sortBy: { column: "name", order: "desc" } });
+  backups = error ? { error: bErr(error) } : (data || []).filter(f => f.name.endsWith(".json"));
+  if (current === "ajustes") renderSettings();
+}
+async function backupNow() {
+  if (!session) { toast("Entra con tu cuenta para hacer respaldos.", "warn", "error"); return; }
+  const n = NOW(); const name = session.user.id + "/CRONOVA-respaldo-" + TODAY() + "T" + pad(n.getHours()) + pad(n.getMinutes()) + ".json";
+  const body = JSON.stringify({ app: "CRONOVA", tipo: "respaldo manual", creado: n.toISOString(), total: S.events.length, eventos: S.events, ajustes: PREFS }, null, 2);
+  const { error } = await supa.storage.from(RB).upload(name, new Blob([body], { type: "application/json" }), { upsert: true, contentType: "application/json" });
+  if (error) { toast(bErr(error), "bad", "error"); return; }
+  Haptic.success(); toast(`Respaldo guardado: ${S.events.length} citas.`, "ok", "guardar"); listBackups();
+}
+async function fetchBackup(name) { const { data, error } = await supa.storage.from(RB).download(session.user.id + "/" + name); if (error) throw error; return data; }
+async function downloadBackup(name) {
+  try { const blob = await fetchBackup(name); const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); toast("Respaldo descargado.", "ok", "toque"); }
+  catch (e) { toast(bErr(e), "bad", "error"); }
+}
+async function restoreBackup(name) {
+  let datos; try { datos = JSON.parse(await (await fetchBackup(name)).text()); } catch (e) { toast("No pude abrir ese respaldo.", "bad", "error"); return; }
+  const faltan = (datos.eventos || []).filter(x => x && x.id && x.title && !S.events.some(e => e.id === x.id));
+  openSheet(`<div class="sheet-h"><div><div class="eyebrow">Restaurar</div><h2>${esc(backupLabel(name))}</h2></div><button class="icon-btn" data-close aria-label="Cerrar">${ico("x")}</button></div>
+    <p class="muted" style="margin:0">Este respaldo tiene <b style="color:var(--text)">${(datos.eventos || []).length}</b> citas. ${faltan.length ? `<b style="color:var(--text)">${faltan.length}</b> no están en tu agenda actual y se van a recuperar.` : "Todas ya están en tu agenda: no hay nada que recuperar."}</p>
+    <p class="dim" style="margin:0;font-size:.84rem">No se borra ni se cambia nada de lo que tienes ahora.</p>
+    <div class="sheet-f"><button class="btn ghost" data-close>Cancelar</button>${faltan.length ? `<button class="btn primary" id="rsOk">${ico("recargar")}Recuperar ${faltan.length}</button>` : ""}</div>`, { label: "Restaurar respaldo" });
+  if ($("#rsOk")) $("#rsOk").onclick = async () => {
+    closeSheet(); invalidateMonths("events");
+    faltan.forEach(x => { S.events.push(x); queue["events/" + x.id] = rowFor("events", x); }); saveLocal(); saveQueue(); renderAll(); await flush();
+    Haptic.success(); toast(`Recuperadas ${faltan.length} citas.`, "ok", "guardar");
+  };
+}
+
+/* ───────────────────────── Seguridad: Face ID / huella y PIN ─────────────────────────
+   Se guarda solo en este dispositivo (cada iPhone o Mac se configura por separado).
+   Face ID / huella usa la llave del propio dispositivo (WebAuthn); el PIN es el respaldo. */
+const LOCKK = "cronova.bloqueo";
+let LOCK = lsGet(LOCKK, null);        // { cred, pin, salt, after }
+let locked = false, hiddenAt = 0;
+const rnd = n => crypto.getRandomValues(new Uint8Array(n));
+const b64u = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const ub64 = s => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((s.length + 3) % 4)), c => c.charCodeAt(0));
+async function hashPin(pin, salt) { const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(salt + ":" + pin)); return b64u(d); }
+async function bioDisponible() { try { return !!(window.PublicKeyCredential && await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable()); } catch (e) { return false; } }
+const bioNombre = () => /iPhone|iPad/.test(navigator.userAgent) ? "Face ID" : /Mac/.test(navigator.userAgent) ? "Touch ID" : "huella";
+async function bioRegistrar() {
+  const cred = await navigator.credentials.create({ publicKey: { challenge: rnd(32), rp: { name: "CRONOVA" },
+    user: { id: rnd(16), name: (session && session.user && session.user.email) || "cronova", displayName: PREFS.nombre || "CRONOVA" },
+    pubKeyCredParams: [{ type: "public-key", alg: -7 }, { type: "public-key", alg: -257 }],
+    authenticatorSelection: { authenticatorAttachment: "platform", userVerification: "required", residentKey: "discouraged" }, timeout: 60000 } });
+  return b64u(cred.rawId);
+}
+async function bioVerificar() {
+  await navigator.credentials.get({ publicKey: { challenge: rnd(32), allowCredentials: [{ type: "public-key", id: ub64(LOCK.cred), transports: ["internal"] }], userVerification: "required", timeout: 60000 } });
+}
+/* Teclado del PIN (4 dígitos) */
+function pinPad(box, onDone) {
+  let v = "";
+  box.innerHTML = `<div class="pin-dots">${"<i></i>".repeat(4)}</div><div class="pin-keys">${[1, 2, 3, 4, 5, 6, 7, 8, 9, "", 0, "⌫"].map(k => k === "" ? "<span></span>" : `<button type="button" data-k="${k}" aria-label="${k === "⌫" ? "Borrar" : k}">${k}</button>`).join("")}</div>`;
+  const dots = () => box.querySelectorAll(".pin-dots i").forEach((d, i) => d.classList.toggle("on", i < v.length));
+  box.querySelectorAll("[data-k]").forEach(b => b.addEventListener("click", () => {
+    const k = b.dataset.k; Haptic.tap();
+    if (k === "⌫") v = v.slice(0, -1); else if (v.length < 4) v += k;
+    dots(); if (v.length === 4) { const p = v; setTimeout(() => { v = ""; dots(); onDone(p); }, 140); }
+  }));
+  return { error() { const d = box.querySelector(".pin-dots"); d.classList.add("shake"); Haptic.error(); setTimeout(() => d.classList.remove("shake"), 450); } };
+}
+/* Pantalla de bloqueo */
+function lockNow() {
+  if (!LOCK || locked) return; locked = true;
+  const el = $("#lock"); el.hidden = false; el.classList.remove("out");
+  el.innerHTML = `<div class="lk-in"><div class="lk-tile"><svg viewBox="0 0 64 64"><use href="#logo-w"/></svg></div>
+    <div class="lk-t">CRONOVA está bloqueada</div><div class="lk-s">${esc(greetWord(NOW()))}${PREFS.nombre ? ", " + esc(PREFS.nombre.split(" ")[0]) : ""}</div>
+    ${LOCK.cred ? `<button type="button" class="btn primary lk-bio" id="lkBio">${ico("perfil")}Desbloquear con ${bioNombre()}</button>` : ""}
+    <div class="lk-pin" id="lkPin" ${LOCK.cred ? "hidden" : ""}></div>
+    ${LOCK.cred && LOCK.pin ? `<button type="button" class="btn ghost sm" id="lkUsePin">Usar PIN</button>` : ""}</div>`;
+  const pad = LOCK.pin ? pinPad($("#lkPin"), async p => { if (await hashPin(p, LOCK.salt) === LOCK.pin) unlock(); else pad.error(); }) : null;
+  if ($("#lkUsePin")) $("#lkUsePin").onclick = () => { $("#lkPin").hidden = false; $("#lkUsePin").hidden = true; };
+  if ($("#lkBio")) { $("#lkBio").onclick = async () => { try { await bioVerificar(); unlock(); } catch (e) { Haptic.error(); if (LOCK.pin) { $("#lkPin").hidden = false; if ($("#lkUsePin")) $("#lkUsePin").hidden = true; } } };
+    bioVerificar().then(unlock).catch(() => {}); }   // intento automático (algunos equipos lo permiten sin tocar)
+}
+function unlock() {
+  if (!locked) return; locked = false; Haptic.success(); Sfx.play("toque");
+  const el = $("#lock"); el.classList.add("out"); setTimeout(() => { el.hidden = true; el.innerHTML = ""; }, 380);
+}
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) { hiddenAt = Date.now(); return; }
+  if (LOCK && hiddenAt && Date.now() - hiddenAt >= (Number(LOCK.after) || 0) * 60000) lockNow();
+});
+async function activarBloqueo() {
+  const bio = await bioDisponible();
+  openSheet(`<div class="sheet-h"><div><div class="eyebrow">Seguridad</div><h2>Bloquear CRONOVA</h2></div><button class="icon-btn" data-close aria-label="Cerrar">${ico("x")}</button></div>
+    <p class="muted" style="margin:0">${bio ? `Primero activa <b style="color:var(--text)">${bioNombre()}</b>. Luego crea un PIN de 4 números por si ${bioNombre()} no funciona.` : "Este dispositivo no tiene Face ID ni huella disponibles para la web. Crea un PIN de 4 números para bloquear la app."}</p>
+    ${bio ? `<button class="btn primary block" id="bkBio">${ico("perfil")}Activar ${bioNombre()}</button>` : ""}
+    <div id="bkPinBox" ${bio ? "hidden" : ""}><div class="pin-lbl" id="bkPinLbl">Crea tu PIN</div><div class="lk-pin" id="bkPin"></div></div>`, { label: "Activar bloqueo" });
+  let cred = null, first = null;
+  const startPin = () => { $("#bkPinBox").hidden = false; const pad = pinPad($("#bkPin"), async p => {
+    if (!first) { first = p; $("#bkPinLbl").textContent = "Confírmalo"; return; }
+    if (p !== first) { first = null; $("#bkPinLbl").textContent = "No coinciden. Crea tu PIN de nuevo"; pad.error(); return; }
+    const salt = b64u(rnd(12)); LOCK = { cred, pin: await hashPin(p, salt), salt, after: 0 }; lsSet(LOCKK, LOCK);
+    closeSheet(); Haptic.success(); toast(cred ? `Listo: CRONOVA se abre con ${bioNombre()} o tu PIN.` : "Listo: CRONOVA se abre con tu PIN.", "ok", "guardar"); renderSettings(); }); };
+  if ($("#bkBio")) $("#bkBio").onclick = async () => { try { cred = await bioRegistrar(); $("#bkBio").disabled = true; $("#bkBio").innerHTML = `${ico("check")}${bioNombre()} activado`; Haptic.success(); startPin(); }
+    catch (e) { toast(`No se activó ${bioNombre()}. Puedes usar solo el PIN.`, "warn", "error"); startPin(); } };
+  if (!bio) startPin();
+}
+
+/* ───────────────────────── Pantalla de inicio (al abrir) ───────────────────────── */
+const splashT0 = performance.now();
+function hideSplash() {
+  const el = $("#splash"); if (!el || el.classList.contains("out")) return;
+  const wait = Math.max(0, (reduceMotion() ? 300 : 1500) - (performance.now() - splashT0));
+  setTimeout(() => { el.classList.add("out"); setTimeout(() => { el.remove(); if (LOCK) lockNow(); }, 520); }, wait);
+}
+setTimeout(hideSplash, 3200);   // por si algo tarda
+
 /* ───────────────────────── AJUSTES ───────────────────────── */
 const FONTS = [["jakarta", "Jakarta", "La misma de Traspasos", "'Plus Jakarta Sans'"], ["moderna", "Moderna", "Sora + Inter", "'Sora'"], ["tecnica", "Técnica", "Space Grotesk + IBM Plex", "'Space Grotesk'"]];
 function swatchesHTML(big) { return `<div class="swatches ${big ? "big" : ""}">${Object.entries(COLORS).map(([k, c]) => `<button type="button" class="swatch" data-color="${k}" aria-pressed="${PREFS.color === k}" style="--a:${c[0]};--b:${c[1]}"><i>${PREFS.color === k ? ico("check") : ""}</i>${c[2]}</button>`).join("")}</div>`; }
@@ -1143,20 +1427,35 @@ function renderSettings() {
   <div class="card set-sec" id="s-sonido"><div class="card-h"><div class="sec-t">Sonidos y animación</div></div>
     <div class="set-row"><div class="l"><b>Sonidos de acciones</b><span>Al guardar, completar, borrar, recibir respuestas y alertas.</span></div><div class="r">${sw("pSnd", PREFS.sonido)}</div></div>
     <div class="set-row"><div class="l"><b>Volumen</b></div><div class="r" style="min-width:230px"><input type="range" id="pVol" min="0" max="1" step="0.05" value="${PREFS.volumen}"><button class="btn sm" id="pTest">${ico("sonido")}Probar</button></div></div>
+    <div class="set-row"><div class="l"><b>Vibración</b><span>Un toque suave al cumplir, borrar y elegir. En iPhone necesita iOS 18 o más.</span></div><div class="r">${sw("pVib", PREFS.vibrar !== false)}</div></div>
     <div class="set-row"><div class="l"><b>Animaciones</b><span>Reducidas: todo aparece al instante.</span></div><div class="r"><div class="seg"><button type="button" data-anim="completas" aria-pressed="${PREFS.anim === "completas"}">Completas</button><button type="button" data-anim="reducidas" aria-pressed="${PREFS.anim === "reducidas"}">Reducidas</button></div></div></div>
+  </div>
+  <div class="card set-sec" id="s-seg"><div class="card-h"><div class="sec-t">Seguridad</div>${LOCK ? `<span class="badge" style="--c:var(--ok)"><i></i>Bloqueo activo</span>` : ""}</div>
+    <div class="set-row"><div class="l"><b>Bloquear con ${bioNombre()} o PIN</b><span>Al abrir CRONOVA en este dispositivo te pide ${bioNombre()}${LOCK && !LOCK.cred ? "" : " (o tu PIN si falla)"}.</span></div><div class="r">${sw("pLock", !!LOCK)}</div></div>
+    ${LOCK ? `<div class="set-row"><div class="l"><b>Bloquear de nuevo</b><span>Cuando vuelvas a la app después de un rato.</span></div><div class="r"><div class="seg">${[[0, "Siempre"], [1, "1 min"], [5, "5 min"], [15, "15 min"]].map(([m, t]) => `<button type="button" data-after="${m}" aria-pressed="${Number(LOCK.after || 0) === m}">${t}</button>`).join("")}</div></div></div>
+    <div class="set-row"><div class="l"><b>Probar el bloqueo</b></div><div class="r"><button class="btn sm" id="pLockNow">${ico("perfil")}Bloquear ahora</button></div></div>` : ""}
   </div>
   <div class="card set-sec" id="s-avisos"><div class="card-h"><div class="sec-t">Notificaciones y recordatorios</div><span class="badge" style="--c:${pushEstado === "on" ? "var(--ok)" : "var(--text3)"}"><i></i>${pushEstado === "on" ? "Activas en este dispositivo" : "Desactivadas aquí"}</span></div>
     <div class="set-row"><div class="l"><b>Notificaciones en el celular</b><span>Te llegan aunque CRONOVA esté cerrada. Actívalas en cada dispositivo (iPhone y Mac).${esIOS() && !instalada() ? "<br><b style='color:var(--warn)'>En el iPhone primero agrega CRONOVA a la pantalla de inicio y ábrela desde el ícono.</b>" : ""}</span></div>
       <div class="r">${pushEstado === "on" ? `<button class="btn sm" id="pPushTest">${ico("campana")}Enviar prueba</button><button class="btn sm ghost" id="pPushOff">Desactivar</button>` : `<button class="btn sm primary" id="pPushOn">${ico("campana")}Activar notificaciones</button>`}</div></div>
     <div class="set-row"><div class="l"><b>Resumen de tus citas del día</b><span>Todas tus citas de hoy en una sola notificación.</span></div><div class="r"><input class="in" type="time" id="pBrief" value="${esc(PREFS.horaResumen)}" style="width:130px">${sw("pPushDia", PREFS.pushDiario)}</div></div>
     <div class="set-row"><div class="l"><b>Aviso antes de cada cita</b><span>Con la cita a la que tienes que ir.</span></div><div class="r"><select class="in" id="pAntes" style="width:150px">${[15, 30, 45, 60, 90].map(m => `<option value="${m}" ${Number(PREFS.avisoAntes) === m ? "selected" : ""}>${fmtDur(m)} antes</option>`).join("")}</select>${sw("pPushAntes", PREFS.pushAntes)}</div></div>
+    <div class="set-row"><div class="l"><b>Hora de salir</b><span>En citas fuera de tu municipio, te aviso cuándo salir según el tiempo de viaje.</span></div><div class="r">${sw("pPushSalir", PREFS.pushSalir !== false)}</div></div>
+    <div class="set-row"><div class="l"><b>Resumen de la semana</b><span>Los domingos a las 7:00 p. m., tu semana que empieza.</span></div><div class="r">${sw("pPushSem", PREFS.pushSemanal !== false)}</div></div>
     <div class="set-row"><div class="l"><b>Preguntar si asististe</b><span>Una hora después de cada cita, si no la marcaste.</span></div><div class="r">${sw("pPushConf", PREFS.pushConfirmar !== false)}</div></div>
-    <div class="set-row"><div class="l"><b>Avisos dentro de la app</b><span>Mensaje y sonido 1 hora y 15 minutos antes, mientras CRONOVA está abierta.</span></div><div class="r">${sw("pA60", PREFS.aviso60)}${sw("pA15", PREFS.aviso15)}</div></div>
+    <div class="set-row"><div class="l"><b>Avisos dentro de la app</b><span>Mensaje y sonido 1 hora y 15 minutos antes, mientras CRONOVA está abierta.</span></div><div class="r"><span class="sw-l">1 h</span>${sw("pA60", PREFS.aviso60)}<span class="sw-l">15 min</span>${sw("pA15", PREFS.aviso15)}</div></div>
   </div>
   <div class="card set-sec" id="s-nube"><div class="card-h"><div class="sec-t">Nube</div><span class="badge" style="--c:${S.mode === "db" ? "var(--ok)" : "var(--warn)"}"><i></i>${S.mode === "db" ? "Conectada" : "Sin conexión"}</span></div>
     <dl class="kv"><dt>Cuenta</dt><dd>${esc(em || "—")}</dd><dt>Eventos</dt><dd>${S.events.length}</dd><dt>Por subir</dt><dd>${Object.keys(queue).length}</dd>
       <dt>Ajustes en la nube</dt><dd>${S.prefsNube === false ? "falta ejecutar supabase/02_cronova.sql" : S.prefsNube ? "sincronizados" : "—"}</dd></dl>
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px"><button class="btn sm" id="pSync">${ico("recargar")}Sincronizar ahora</button><button class="btn sm" id="pExport">${ico("descarga")}Descargar respaldo</button><button class="btn sm danger" id="pOut">${ico("salir")}Cerrar sesión</button></div>
+  </div>
+  <div class="card set-sec" id="s-resp"><div class="card-h"><div class="sec-t">Respaldos</div>${backups && backups.length ? `<span class="badge" style="--c:var(--ok)"><i></i>${backups.length} guardados</span>` : ""}</div>
+    <div class="set-row"><div class="l"><b>Respaldo semanal automático</b><span>Cada domingo a las 11:00 p. m. se guarda una copia de todas tus citas en tu carpeta privada de CRONOVA en la nube («cronova-respaldos»). Se conservan los últimos 12.</span></div><div class="r">${sw("pResp", PREFS.respaldoSemanal !== false)}</div></div>
+    <div class="set-row"><div class="l"><b>Respaldo ahora</b><span>Guarda una copia en este momento.</span></div><div class="r"><button class="btn sm primary" id="pRespNow">${ico("nube")}Hacer respaldo</button></div></div>
+    <div class="resp-list">${!session ? `<div class="dim" style="font-size:.86rem">Entra con tu cuenta para ver tus respaldos.</div>` : backups === null ? `<div class="dim" style="font-size:.86rem">Cargando respaldos…</div>` : backups.error ? `<div class="info warn">${ico("alerta")}<div>${esc(backups.error)}</div></div>` : !backups.length ? `<div class="dim" style="font-size:.86rem">Aún no hay respaldos. El primero se guarda este domingo, o toca <b>Hacer respaldo</b>.</div>` :
+      backups.map(b => `<div class="resp"><span class="resp-ico">${ico("descarga")}</span><div class="resp-t"><b>${esc(backupLabel(b.name))}</b><span>${b.metadata && b.metadata.size ? Math.max(1, Math.round(b.metadata.size / 1024)) + " KB · " : ""}${/manual/.test(b.name) || /T\d{4}/.test(b.name) ? "manual" : "automático"}</span></div><div class="resp-a"><button class="btn sm" data-bdl="${esc(b.name)}">Descargar</button><button class="btn sm ghost" data-brs="${esc(b.name)}">Restaurar</button></div></div>`).join("")}</div>
+    <p class="dim" style="font-size:.8rem;margin:10px 0 0">Al descargar en el iPhone, toca <b>Guardar en Archivos</b> y elige tu carpeta CRONOVA para tenerlos también en el celular.</p>
   </div>
   <div class="card set-sec" id="s-ia"><div class="card-h"><div class="sec-t">Inteligencia artificial</div><span class="badge" id="aiChip"><i></i>Sin probar</span></div>
     <div class="set-row"><div class="l"><b>Estado de la IA</b><span>Usa la función orbita-ia de tu Supabase con tu clave de Anthropic.</span></div><div class="r"><button class="btn sm" id="pAiTest">${ico("ia")}Probar conexión</button></div></div>
@@ -1190,6 +1489,17 @@ function renderSettings() {
   $("#pAntes").onchange = e => { savePrefs({ avisoAntes: +e.target.value }, true); toast("Te avisaré " + fmtDur(+e.target.value) + " antes de cada cita.", "ok", "toque"); };
   $("#pPushAntes").onchange = e => savePrefs({ pushAntes: e.target.checked }, true);
   $("#pPushConf").onchange = e => savePrefs({ pushConfirmar: e.target.checked }, true);
+  $("#pLock").onchange = e => { if (e.target.checked) { e.target.checked = false; activarBloqueo(); } else { LOCK = null; try { localStorage.removeItem(LOCKK); } catch (x) {} toast("Bloqueo desactivado en este dispositivo.", "", "toque"); renderSettings(); } };
+  $$("#settings [data-after]").forEach(b => b.onclick = () => { LOCK.after = +b.dataset.after; lsSet(LOCKK, LOCK); Haptic.tap(); renderSettings(); });
+  if ($("#pLockNow")) $("#pLockNow").onclick = lockNow;
+  $("#pVib").onchange = e => { savePrefs({ vibrar: e.target.checked }, true); if (e.target.checked) Haptic.success(); };
+  $("#pPushSalir").onchange = e => savePrefs({ pushSalir: e.target.checked }, true);
+  $("#pPushSem").onchange = e => savePrefs({ pushSemanal: e.target.checked }, true);
+  $("#pResp").onchange = e => savePrefs({ respaldoSemanal: e.target.checked }, true);
+  $("#pRespNow").onclick = backupNow;
+  $$("#settings [data-bdl]").forEach(b => b.onclick = () => downloadBackup(b.dataset.bdl));
+  $$("#settings [data-brs]").forEach(b => b.onclick = () => restoreBackup(b.dataset.brs));
+  if (backups === null && session) listBackups();
   $("#pSync").onclick = syncNow;
   $("#pExport").onclick = () => { const blob = new Blob([JSON.stringify({ exportado: new Date().toISOString(), eventos: S.events, ajustes: PREFS }, null, 2)], { type: "application/json" });
     const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "cronova-respaldo-" + TODAY() + ".json"; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); toast("Respaldo descargado.", "ok", "guardar"); };
@@ -1223,6 +1533,7 @@ function renderAll() {
   setSync();
   if (current === "inicio") renderInicio();
   if (current === "agenda") renderAgenda();
+  if (current === "reportes") renderReportes();
   if (current === "mapa" && (MAP || mapFailed)) renderMapPanel();
   if (current === "asistente") renderChat();
   if (current === "ajustes") renderSettings();
@@ -1237,7 +1548,7 @@ tickClock();
 setupDictation();
 loadGeo().then(() => { route(); renderAll(); });
 route();
-initStore().then(() => setTimeout(tickReminders, 1500));
+initStore().then(() => { hideSplash(); setTimeout(tickReminders, 1500); });
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").then(() => revisarPush()).catch(() => {});
 window.matchMedia("(prefers-color-scheme: dark)");
 })();

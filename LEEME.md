@@ -83,6 +83,9 @@ Mientras no hagas este paso, todo lo demás funciona; solo los botones de IA mue
 Te llegan aunque CRONOVA esté cerrada:
 - **Resumen del día** con todas tus citas, a las **10:00 a. m.** (puedes cambiar la hora).
 - **Aviso 30 minutos antes** de cada cita (puedes elegir 15, 30, 45, 60 o 90 minutos).
+- **Hora de salir:** en citas fuera de tu municipio te avisa cuándo salir, según el tiempo de viaje más 15 minutos de margen.
+- **Resumen de la semana:** los domingos a las 7:00 p. m., con tus citas, viajes y días libres de la semana que empieza.
+- **¿Asististe?:** una hora después de cada cita, para que la marques.
 
 **6.1 · Crear la función `cronova-avisos`**
 1. En Supabase: **Edge Functions → Deploy a new function → Via Editor**.
@@ -110,6 +113,24 @@ Para que lo que eliminas en CRONOVA se borre por completo de la nube (sin dejar 
 
 Al eliminar una cita tienes 6 segundos para tocar **Deshacer**; después se borra de verdad en todos tus dispositivos.
 
+## PASO 8: Respaldos automáticos semanales
+
+Cada domingo a las 11:00 p. m. CRONOVA guarda una copia de todas tus citas en una carpeta privada solo de CRONOVA en tu Supabase (`cronova-respaldos`). Se conservan los últimos 12 (unos 3 meses).
+1. **SQL Editor → New query**, pega todo el contenido de `supabase/05_cronova_respaldos.sql` y pulsa **Run**. Esto crea la carpeta privada.
+2. Vuelve a desplegar la función `cronova-avisos` con el código nuevo (ver la nota del PASO 6).
+3. En CRONOVA: **Ajustes → Respaldos**. Toca **Hacer respaldo** para comprobar que funciona.
+
+Desde esa misma pantalla puedes **descargar** cualquier respaldo (en el iPhone: *Guardar en Archivos* → crea una carpeta *CRONOVA*) o **restaurarlo**. Restaurar solo vuelve a agregar las citas que falten; no borra ni duplica nada.
+
+## PASO 9: Bloqueo con Face ID, Touch ID o huella
+
+1. Abre CRONOVA desde el ícono de la pantalla de inicio.
+2. **Ajustes → Seguridad → Bloquear con Face ID o PIN**.
+3. Toca **Activar Face ID**, confirma con tu cara y luego crea un PIN de 4 números (por si Face ID falla).
+4. Elige cuándo se vuelve a bloquear: siempre, a 1, 5 o 15 minutos.
+
+Se configura **en cada dispositivo** por separado (iPhone, Mac). Tu cara o huella nunca salen del dispositivo; el PIN se guarda cifrado. Si olvidas el PIN, borra los datos del sitio en ese dispositivo y vuelve a entrar con tu cuenta: tus citas siguen en la nube.
+
 ## Reglas de la agenda
 
 - Solo se agenda de **hoy en adelante**, hasta el **31 de diciembre del año siguiente**. Los días que ya pasaron se ven rayados y no se pueden elegir.
@@ -119,8 +140,9 @@ Al eliminar una cita tienes 6 segundos para tocar **Deshacer**; después se borr
 
 ## Cómo se protegen tus datos
 
-- Cada cita, correo y llamada se guarda en Supabase con tu usuario. Las reglas de seguridad impiden que otra cuenta los lea.
-- La app nunca borra filas: al eliminar algo solo lo marca como eliminado.
-- Cada versión anterior queda en `orb_historial`. Si algo se borra o cambia por error, se puede recuperar.
+- Cada cita se guarda en Supabase con tu usuario. Las reglas de seguridad impiden que otra cuenta la lea.
+- Al eliminar tienes 6 segundos para deshacer; después se borra de verdad (PASO 7).
+- Mientras existen, las versiones anteriores de cada cita quedan en `orb_historial`, y cada domingo se guarda un respaldo completo (PASO 8).
+- Puedes bloquear la app con Face ID, huella o PIN (PASO 9).
 - Sin internet, los cambios se guardan en el dispositivo y se suben solos al volver la conexión.
 - Lo que cambias en el iPhone aparece solo en el Mac (y al revés) en segundos.

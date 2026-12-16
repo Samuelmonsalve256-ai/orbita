@@ -9,6 +9,9 @@
 //        · Resumen del día con todas tus citas, a la hora elegida (por defecto 10:00 a. m.).
 //        · Aviso antes de cada cita (por defecto 30 minutos antes).
 //        · Si una cita terminó hace 1 hora y no la confirmaste: "¿Asististe?".
+//        · "Hora de salir" en citas fuera de tu municipio (con el tiempo de viaje guardado).
+//        · Domingo 7:00 p. m.: resumen de la semana que empieza.
+//        · Domingo 11:00 p. m.: respaldo semanal en la carpeta privada cronova-respaldos/<tu usuario>/.
 //     Cada aviso se envía una sola vez (tabla orb_push_envios).
 //
 // Sin librerías externas: el cifrado de Web Push (RFC 8291) y la firma VAPID
@@ -75,7 +78,7 @@ const lugar = e => [e.place, e.city].filter(Boolean).join(', ');
 export function ajustesAvisos(prefs) {
   const p = prefs || {};
   const [h, m] = String(p.horaResumen || '10:00').split(':').map(Number);
-  return { diario: p.pushDiario !== false, horaMin: (h || 10) * 60 + (m || 0), antes: p.pushAntes !== false, minutos: Number(p.avisoAntes) || 30, confirmar: p.pushConfirmar !== false, nombre: p.nombre || '' };
+  return { diario: p.pushDiario !== false, horaMin: (h || 10) * 60 + (m || 0), antes: p.pushAntes !== false, minutos: Number(p.avisoAntes) || 30, confirmar: p.pushConfirmar !== false, salir: p.pushSalir !== false, semanal: p.pushSemanal !== false, respaldo: p.respaldoSemanal !== false, home: p.home || null, nombre: p.nombre || '' };
 }
 /* Mensaje del resumen diario */
 export function mensajeDiario(eventos, hoy, a) {
@@ -102,11 +105,52 @@ export function citasSinConfirmar(eventos, ahoraMs) {
 export function mensajeConfirmar(e) {
   return { title: '🔴 ¿Asististe a ' + e.title + '?', body: 'Era a las ' + hora12(e.time) + (lugar(e) ? ' · ' + lugar(e) : '') + '\nToca para marcar si fuiste o no', tag: 'cr-conf-' + e.id, url: URL_APP + '#inicio' };
 }
+/* Hora de salir: inicio − tiempo de viaje − 15 min de margen */
+export function citasParaSalir(eventos, ahoraMs) {
+  return eventos.filter(e => e.time && !e.done && !e.missed && Number(e.viajeMin) > 0 && /^\d{4}-\d{2}-\d{2}$/.test(e.date)).filter(e => {
+    const salida = inicioMs(e) - (Number(e.viajeMin) + 15) * 60000; return ahoraMs >= salida && ahoraMs - salida < 15 * 60000 && ahoraMs < inicioMs(e); });
+}
+function dur(min) { min = Math.round(min); if (min < 60) return min + ' min'; const h = Math.floor(min / 60), m = min % 60; return h + ' h' + (m ? ' ' + m + ' min' : ''); }
+export function mensajeSalir(e) {
+  const viaje = e.viajeModo === 'vuelo' ? 'vuelo de ~' + dur(e.viajeMin) : '~' + dur(e.viajeMin) + ' de camino' + (e.viajeKm ? ' (' + e.viajeKm + ' km)' : '');
+  return { title: '🚗 Hora de salir: ' + e.title, body: 'Son ' + viaje + '. La cita es a las ' + hora12(e.time) + (lugar(e) ? ' en ' + lugar(e) : '') + '\nToca para ver la ruta', tag: 'cr-salir-' + e.id, url: URL_APP + '#agenda' };
+}
+/* Resumen de la semana (lunes a domingo que empieza) */
+const DIAS = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
+function sumarDias(ymd, n) { return new Date(Date.parse(ymd + 'T00:00:00Z') + n * 86400e3).toISOString().slice(0, 10); }
+function km(a, b) { const R = 6371, r = x => x * Math.PI / 180; const h = Math.sin(r(b.lat - a.lat) / 2) ** 2 + Math.cos(r(a.lat)) * Math.cos(r(b.lat)) * Math.sin(r(b.lon - a.lon) / 2) ** 2; return 2 * R * Math.asin(Math.sqrt(h)); }
+export function mensajeSemana(eventos, hoy, a) {
+  const lunes = sumarDias(hoy, 1), dias = Array.from({ length: 7 }, (_, i) => sumarDias(lunes, i));
+  const sem = eventos.filter(e => dias.includes(e.date) && !e.missed).sort((x, y) => (x.date + (x.time || '')).localeCompare(y.date + (y.time || '')));
+  const viajes = new Set(sem.filter(e => a.home && e.lat != null && km(a.home, { lat: +e.lat, lon: +e.lon }) > 3).map(e => e.date)).size;
+  const libres = dias.filter(d => !sem.some(e => e.date === d)).length;
+  if (!sem.length) return { title: '🗓️ Tu semana está libre', body: 'No tienes citas de lunes a domingo. Buen momento para organizarte.', tag: 'cr-semana', url: URL_APP + '#agenda' };
+  const linea = dias.map(d => DIAS[new Date(d + 'T12:00:00Z').getUTCDay()] + ' ' + (sem.filter(e => e.date === d).length || '–')).join(' · ');
+  const p = sem[0];
+  return { title: '🗓️ Tu semana: ' + sem.length + (sem.length === 1 ? ' cita' : ' citas') + (viajes ? ' · ' + viajes + (viajes === 1 ? ' viaje' : ' viajes') : '') + ' · ' + libres + (libres === 1 ? ' día libre' : ' días libres'),
+    body: linea + '\nPrimera: ' + p.title + ' el ' + ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'][new Date(p.date + 'T12:00:00Z').getUTCDay()] + (p.time ? ' a las ' + hora12(p.time) : ''), tag: 'cr-semana', url: URL_APP + '#agenda' };
+}
 export function mensajeCita(e, falta) {
   return { title: '⏰ En ' + falta + ' min: ' + e.title, body: hora12(e.time) + (lugar(e) ? ' · ' + lugar(e) : '') + (e.contact ? '\nCon: ' + e.contact : '') + '\nToca para ver la cita.', tag: 'cr-cita-' + e.id, url: URL_APP + '#agenda' };
 }
 
 // ── Base de datos (clave de servicio, solo dentro de Supabase) ───────────────
+// ── Respaldo semanal en Storage (bucket privado cronova-respaldos) ─────────
+const BUCKET = 'cronova-respaldos';
+async function guardarRespaldo(uid, filas) {
+  const eventos = filas.filter(f => f.coleccion === 'events').map(f => ({ id: f.id, ...f.data }));
+  const ajustes = (filas.find(f => f.coleccion === 'config' && f.id === 'prefs') || {}).data || {};
+  const nombre = uid + '/CRONOVA-respaldo-' + fechaCol() + '.json';
+  const cuerpo = JSON.stringify({ app: 'CRONOVA', tipo: 'respaldo semanal automático', creado: new Date().toISOString(), total: eventos.length, eventos, ajustes }, null, 2);
+  const r = await fetch(SB_URL + '/storage/v1/object/' + BUCKET + '/' + nombre, { method: 'POST', headers: { apikey: SB_SERVICE, Authorization: 'Bearer ' + SB_SERVICE, 'Content-Type': 'application/json', 'x-upsert': 'true' }, body: cuerpo });
+  if (!r.ok) throw new Error('Respaldo ' + r.status + ': ' + await r.text());
+  // Conserva los últimos 12 respaldos (unos 3 meses)
+  const l = await fetch(SB_URL + '/storage/v1/object/list/' + BUCKET, { method: 'POST', headers: { apikey: SB_SERVICE, Authorization: 'Bearer ' + SB_SERVICE, 'Content-Type': 'application/json' }, body: JSON.stringify({ prefix: uid + '/', limit: 100, sortBy: { column: 'name', order: 'desc' } }) });
+  const lista = l.ok ? await l.json() : [];
+  const viejos = (lista || []).filter(x => x.name && x.name.endsWith('.json')).slice(12).map(x => uid + '/' + x.name);
+  if (viejos.length) await fetch(SB_URL + '/storage/v1/object/' + BUCKET, { method: 'DELETE', headers: { apikey: SB_SERVICE, Authorization: 'Bearer ' + SB_SERVICE, 'Content-Type': 'application/json' }, body: JSON.stringify({ prefixes: viejos }) });
+  return eventos.length;
+}
 const ENV = k => (typeof Deno !== 'undefined' ? Deno.env.get(k) : undefined);
 const SB_URL = ENV('SUPABASE_URL'), SB_SERVICE = ENV('SUPABASE_SERVICE_ROLE_KEY'), SB_ANON = ENV('SUPABASE_ANON_KEY');
 async function db(ruta, op = {}) {
@@ -174,6 +218,14 @@ if (typeof Deno !== 'undefined' && Deno.serve) Deno.serve(async (req) => {
         if (a.confirmar) for (const e of citasSinConfirmar(eventos, ahora)) {
           if (await marcar(uid, 'conf-' + e.id + '-' + e.date + 'T' + e.time)) msgs.push(mensajeConfirmar(e));
         }
+        // Hora de salir (citas fuera de tu municipio)
+        if (a.salir) for (const e of citasParaSalir(eventos, ahora)) {
+          if (await marcar(uid, 'salir-' + e.id + '-' + e.date + 'T' + e.time)) msgs.push(mensajeSalir(e));
+        }
+        // Domingo: resumen de la semana (7:00 p. m.) y respaldo (11:00 p. m.)
+        const domingo = ahoraCol().getUTCDay() === 0;
+        if (domingo && a.semanal && min >= 19 * 60 && min < 22 * 60 && await marcar(uid, 'semana-' + hoy)) msgs.push(mensajeSemana(eventos, hoy, a));
+        if (domingo && a.respaldo && min >= 23 * 60 && await marcar(uid, 'respaldo-' + hoy)) { try { await guardarRespaldo(uid, filas); } catch (e) { console.log('respaldo', e); } }
         resultado.push({ usuario: uid, mensajes: msgs.length, enviadas: msgs.length ? await enviarAUsuario(uid, msgs, vapid) : 0 });
       }
       return resp({ hoy, hora: Math.floor(min / 60) + ':' + String(min % 60).padStart(2, '0'), resultado });

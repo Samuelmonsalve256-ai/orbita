@@ -78,8 +78,21 @@
   <symbol id="i-maletin" viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="13" rx="2.5"/><path d="M9 7V5.5A1.5 1.5 0 0110.5 4h3A1.5 1.5 0 0115 5.5V7M3 12.5h18"/></symbol>
   <symbol id="i-corazon" viewBox="0 0 24 24"><path d="M12 20s-7.5-4.6-7.5-10.2A4.3 4.3 0 0112 7.3a4.3 4.3 0 017.5 2.5C19.5 15.4 12 20 12 20z"/></symbol>
   <symbol id="i-sol" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
+  <symbol id="i-barras" viewBox="0 0 24 24"><path d="M5 20V11M12 20V5M19 20v-6"/></symbol>
+  <symbol id="i-llama" viewBox="0 0 24 24"><path d="M12 21c-4 0-7-2.6-7-6.6 0-3.1 2-5.2 3.6-7 .4 1.8 1.4 3 2.6 3.4C11 7.6 12.2 4.6 14.6 3c-.2 2.8 1 4.6 2.6 6.4 1.2 1.3 1.8 2.8 1.8 4.6C19 18.2 16 21 12 21z"/></symbol>
   <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5M12 7.8v.3"/></symbol>
 </svg>
+
+<!-- ===================== PANTALLA DE INICIO ===================== -->
+<div class="splash" id="splash" aria-hidden="true">
+  <div class="sp-c">
+    <div class="sp-tile"><svg viewBox="0 0 64 64"><path class="sp-arc" pathLength="100" d="M47 16.5A22 22 0 1 0 47 47.5" fill="none" stroke="#fff" stroke-width="9" stroke-linecap="round"/><circle class="sp-dot" cx="49" cy="32" r="5.5" fill="#FFD27A"/><circle class="sp-ring" cx="49" cy="32" r="5.5" fill="none" stroke="#FFD27A" stroke-width="1.5"/></svg></div>
+    <div class="sp-word"><span style="--i:0">C</span><span style="--i:1">R</span><span style="--i:2">O</span><span style="--i:3">N</span><span style="--i:4">O</span><span style="--i:5">V</span><span style="--i:6">A</span></div>
+    <div class="sp-tag">Tu tiempo, bajo control.</div>
+    <div class="sp-bar"><i></i></div>
+  </div>
+</div>
+<div class="lock" id="lock" hidden></div>
 
 <!-- ===================== INGRESO ===================== -->
 <div class="login" id="login" hidden>
@@ -119,6 +132,7 @@
       <div class="nav-label">Día a día</div>
       <a href="#inicio" data-v="inicio"><svg class="ico"><use href="#i-inicio"/></svg>Inicio</a>
       <a href="#agenda" data-v="agenda"><svg class="ico"><use href="#i-agenda"/></svg>Agenda</a>
+      <a href="#reportes" data-v="reportes"><svg class="ico"><use href="#i-barras"/></svg>Reportes</a>
       <a href="#asistente" data-v="asistente"><svg class="ico"><use href="#i-ia"/></svg>Asistente IA</a>
       <div class="nav-label">Herramientas</div>
       <a href="#mapa" data-v="mapa"><svg class="ico"><use href="#i-mapa"/></svg>Mapa y rutas</a>
@@ -157,6 +171,13 @@
         <div class="feed-tools"><div class="seg" id="feedFilters" role="group" aria-label="Filtrar por tipo"></div><div class="combo feed-search"><svg class="ico"><use href="#i-buscar"/></svg><input class="in" id="feedQ" placeholder="Buscar en tu agenda…" autocomplete="off" aria-label="Buscar en tu agenda"></div></div>
         <div class="feed" id="upList"></div>
       </div>
+    </section>
+
+    <!-- REPORTES -->
+    <section class="view" id="v-reportes" hidden>
+      <div class="page-title"><span class="tile"><svg class="ico"><use href="#i-barras"/></svg></span><div><h1>Reportes</h1><div class="sub">Cómo te ha ido con tus compromisos.</div></div>
+        <div class="r"><div class="seg" role="group" aria-label="Periodo" id="repPer"></div></div></div>
+      <div id="repBody" style="display:flex;flex-direction:column;gap:1rem"></div>
     </section>
 
     <!-- MAPA -->
@@ -210,6 +231,7 @@
           <a href="#ajustes" data-sec="s-sonido"><svg class="ico"><use href="#i-sonido"/></svg>Sonidos y animación</a>
           <a href="#ajustes" data-sec="s-avisos"><svg class="ico"><use href="#i-campana"/></svg>Notificaciones</a>
           <a href="#ajustes" data-sec="s-nube"><svg class="ico"><use href="#i-nube"/></svg>Nube</a>
+          <a href="#ajustes" data-sec="s-resp"><svg class="ico"><use href="#i-descarga"/></svg>Respaldos</a>
           <a href="#ajustes" data-sec="s-ia"><svg class="ico"><use href="#i-chip"/></svg>Inteligencia artificial</a>
           <a href="#ajustes" data-sec="s-sistema"><svg class="ico"><use href="#i-info"/></svg>Sistema</a>
         </nav>
