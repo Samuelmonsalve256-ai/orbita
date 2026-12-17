@@ -573,15 +573,16 @@ window.addEventListener("scroll", () => { if (hdrRaf) return; hdrRaf = requestAn
 const VIEWS = ["inicio", "agenda", "reportes", "mapa", "asistente", "ajustes"];
 let current = "inicio";
 function route() {
-  const h = (location.hash || "").slice(1); const prev = current;
+  const parts = (location.hash || "").slice(1).split("/"), h = parts[0]; const prev = current;
   current = VIEWS.includes(h) ? h : "inicio";
+  setCat = current === "ajustes" && SETCATS[parts[1]] ? parts[1] : null;
   const dir = Math.sign(VIEWS.indexOf(current) - VIEWS.indexOf(prev));
   VIEWS.forEach(v => { const el = $("#v-" + v); el.hidden = v !== current; if (v === current && v !== prev) { el.classList.remove("enter"); void el.offsetWidth; el.classList.add("enter"); } });
   $$("[data-v]").forEach(a => a.setAttribute("aria-current", a.dataset.v === current ? "page" : "false"));
   if (current === "mapa") startMap(); else if (MAP) MAP.stop();
   closeSheet(true); renderAll(); Motion.indicator();
   if (prev !== current) Motion.enter($("#v-" + current), dir);
-  if (prev !== current) window.scrollTo(0, 0);
+  if (prev !== current || current === "ajustes") window.scrollTo(0, 0);
 }
 window.addEventListener("hashchange", route);
 function greetWord(d) { const h = d.getHours(); return h >= 5 && h < 12 ? "Buenos días" : h >= 12 && h < 19 ? "Buenas tardes" : "Buenas noches"; }
@@ -1843,6 +1844,45 @@ function swatchesHTML(big) { return `<div class="swatches ${big ? "big" : ""}">$
 function bindSwatches(root) { root.querySelectorAll("[data-color]").forEach(b => b.onclick = () => { savePrefs({ color: b.dataset.color }); Sfx.play("toque"); if (!$("#colorPop").hidden) $("#swatchesPop").innerHTML = swatchesHTML(), bindSwatches($("#swatchesPop")); }); }
 $("#colorBtn").addEventListener("click", e => { e.stopPropagation(); const p = $("#colorPop"); p.hidden = !p.hidden; if (!p.hidden) { $("#swatchesPop").innerHTML = swatchesHTML(); bindSwatches($("#swatchesPop")); Sfx.play("abrir"); } });
 document.addEventListener("click", e => { const p = $("#colorPop"); if (!p.hidden && !p.contains(e.target) && e.target !== $("#colorBtn")) p.hidden = true; });
+/* Ajustes por categorías: una lista corta; cada una abre su pantalla */
+const SETCATS = {
+  perfil: ["Perfil y lugares", "perfil", ["s-perfil"]],
+  apariencia: ["Apariencia", "paleta", ["s-apariencia", "s-tipo"]],
+  sonido: ["Sonido y movimiento", "sonido", ["s-sonido"]],
+  seguridad: ["Seguridad", "candado", ["s-seg"]],
+  avisos: ["Notificaciones", "campana", ["s-avisos"]],
+  nube: ["Nube y respaldos", "nube", ["s-nube", "s-resp"]],
+  sistema: ["Asistente y sistema", "info", ["s-ia", "s-sistema"]]
+};
+let setCat = null;
+const setDesk = matchMedia("(min-width:861px)");
+setDesk.addEventListener("change", () => { if (current === "ajustes") renderSettings(); });
+function setResumen(k) {
+  const H = homeLoc();
+  return {
+    perfil: `${PREFS.nombre || "Sin nombre"} · ${H.name}`,
+    apariencia: `${{ auto: "Automático", claro: "Claro", oscuro: "Oscuro" }[PREFS.apariencia || "auto"] || "Automático"} · ${(COLORS[PREFS.color] || [])[2] || "Índigo"} · ${(FONTS.find(f => f[0] === PREFS.fuente) || FONTS[0])[1]}`,
+    sonido: `Sonidos ${PREFS.sonido !== false ? "activados" : "apagados"} · vibración ${PREFS.vibrar !== false ? "activada" : "apagada"}`,
+    seguridad: LOCK ? `Bloqueo activado${LOCK.cred ? " con " + bioNombre() : " con PIN"}` : "Sin bloqueo",
+    avisos: pushEstado === "on" ? "Activadas en este dispositivo" : "Desactivadas en este dispositivo",
+    nube: `${session ? "Conectada" : "Sin conexión"} · respaldo semanal ${PREFS.respaldoSemanal !== false ? "activo" : "apagado"}`,
+    sistema: "Asistente, versión y mantenimiento"
+  }[k];
+}
+function renderSetNav(cat) {
+  $(".set-nav").innerHTML = Object.entries(SETCATS).map(([k, [t, ic]]) => `<a href="#ajustes/${k}" class="set-cat" aria-current="${cat === k ? "page" : "false"}"><span class="sc-i">${ico(ic)}</span><span class="sc-t"><b>${t}</b><small>${esc(setResumen(k))}</small></span>${ico("der")}</a>`).join("");
+}
+function aplicarSetCat() {
+  const cat = setCat || (setDesk.matches ? "perfil" : null), wrap = $(".set-wrap");
+  wrap.classList.toggle("is-list", !cat); wrap.classList.toggle("is-detail", !!cat);
+  wrap.classList.toggle("solo", !!cat && SETCATS[cat][2].length === 1);
+  renderSetNav(cat);
+  const ids = cat ? SETCATS[cat][2] : [];
+  $$("#settings .set-sec").forEach(sec => { sec.hidden = !ids.includes(sec.id); });
+  const bk = $("#setBack"); if (bk) bk.remove();
+  if (cat) $("#settings").insertAdjacentHTML("afterbegin", `<div class="set-back" id="setBack"><a href="#ajustes" aria-label="Volver a Ajustes">${ico("izq")}Ajustes</a><h2>${SETCATS[cat][0]}</h2></div>`);
+  if (cat && !setCat) $("#setBack").classList.add("desk-only");
+}
 function renderSettings() {
   const H = homeLoc(); const em = session && session.user ? session.user.email : "";
   const sw = (id, on) => `<label class="switch"><input type="checkbox" id="${id}" ${on ? "checked" : ""}><span></span></label>`;
@@ -1950,6 +1990,7 @@ function renderSettings() {
     catch (e) { chip.style.setProperty("--c", "var(--bad)"); chip.innerHTML = "<i></i>No activa"; toast(aiErr(e), "bad", "error"); } };
   $("#pReload").onclick = () => location.reload();
   $("#pRoutes").onclick = () => { Object.keys(RCACHE).forEach(k => delete RCACHE[k]); lsSet("cronova.rutas", {}); monthKm = {}; toast("Rutas borradas. Se recalculan solas.", "ok", "borrar"); };
+  aplicarSetCat();
 }
 async function syncNow() { await flush(); if (session) { try { await loadAll(); saveLocal(); renderAll(); toast("Sincronizado.", "ok", "guardar"); } catch (e) { toast("No se pudo sincronizar.", "bad", "error"); } } else toast("Entra con tu cuenta para sincronizar.", "warn"); }
 $("#syncPill").addEventListener("click", syncNow);
