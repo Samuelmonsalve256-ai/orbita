@@ -1222,10 +1222,16 @@ const serieOf = e => e && e.serie ? sorted().filter(x => x.serie === e.serie) : 
 function openEventSheet(e, preset) {
   const editing = !!e; const d = Object.assign({ title: "", type: "cita", date: TODAY(), time: "09:00", duration: 60, place: "", contact: "", notes: "" }, preset || {}, e || {});
   if (!editing && isPastDay(d.date)) d.date = TODAY();
+  if (!editing && !(preset && preset.time) && d.date === TODAY()) { const h = NOW().getHours() + 1; if (h <= 23) d.time = pad(h) + ":00"; else { const x = parseYmd(TODAY()); x.setDate(x.getDate() + 1); d.date = ymd(x); d.time = "09:00"; } }
   let muni = e ? (() => { const l = evLoc(e); return l ? { n: l.name, d: l.dept, lat: l.lat, lon: l.lon, sub: l.sub || "" } : null; })() : (preset && preset.muni) || null;
   const minD = editing && d.date < TODAY() ? d.date : TODAY();
   const serie = editing ? serieOf(e) : [];
   let type = TYPES[d.type] ? d.type : "cita", dur = Number(d.duration) || 60, rep = "no", hasta = "3m", scope = "una", sinHora = editing && !d.time;
+  // Una cita nueva (o movida) a una hora de hoy que ya terminó no se deja "sin confirmar": se avisa y se registra como cumplida
+  const pasada = () => { const v = $("#fDate").value, t = sinHora ? "" : $("#fTime").value; if (!v || !t || v !== TODAY()) return false;
+    if (editing && v === e.date && t === (e.time || "")) return false; return evEnd({ date: v, time: t, duration: dur }) <= NOW(); };
+  const subLbl = () => { const b = sh.querySelector("#evForm button[type=submit]"); if (!b) return; const pz = pasada();
+    b.innerHTML = ico("check") + (pz && rep === "no" ? "Guardar cumplida" : editing ? "Guardar" : "Agendar"); b.classList.toggle("ok", pz && rep === "no"); };
   const days = Array.from({ length: 14 }, (_, i) => { const x = parseYmd(TODAY()); x.setDate(x.getDate() + i); return x; });
   const dayChip = (x, i) => `<button type="button" class="ef-day ${festivo(ymd(x)) ? "fest" : ""}" data-qd="${ymd(x)}" ${festivo(ymd(x)) ? `title="Festivo: ${esc(festivo(ymd(x)).n)}"` : ""}><span>${i === 0 ? "Hoy" : i === 1 ? "Mañana" : DOWS[(x.getDay() + 6) % 7]}</span><b>${x.getDate()}</b><small>${MONTHS[x.getMonth()].slice(0, 3)}</small></button>`;
   const sh = openSheet(`<div class="sheet-h"><div class="ef-head"><span class="ef-badge" id="efBadge" style="--c:${tColor(type)}">${ico(TICO[type])}</span><div><div class="eyebrow">${editing ? "Editar" : "Nueva cita"}</div><h2>${editing ? "Editar cita" : "¿Qué vas a agendar?"}</h2></div></div><button class="icon-btn" data-close aria-label="Cerrar">${ico("x")}</button></div>
@@ -1238,6 +1244,7 @@ function openEventSheet(e, preset) {
         <div class="ef-fest" id="efFest" hidden></div>
         <div class="ef-row"><div class="ef-col"><span class="ef-mini">Hora</span><label class="ef-time" id="efTimeBox">${ico("reloj")}<input type="time" id="fTime" value="${esc(d.time || "09:00")}" aria-label="Hora"></label></div>
           <div class="ef-col ef-colw"><span class="ef-mini">Dura <i id="efEnd"></i></span><div class="seg ef-dur" role="group" aria-label="Cuánto dura">${[30, 60, 120, 240].map(m => `<button type="button" data-dur="${m}" aria-pressed="${dur === m}">${fmtDur(m)}</button>`).join("")}</div></div></div>
+        <div id="efPasada"></div>
         <label class="ef-check"><span class="switch"><input type="checkbox" id="fAllDay" ${sinHora ? "checked" : ""}><span></span></span>Todo el día (sin hora)</label>
       </section>
       ${editing ? (serie.length > 1 ? `<section class="ef-sec"><div class="ef-lbl">${ico("recargar")}Se repite · ${serie.length} citas</div>
@@ -1286,7 +1293,7 @@ function openEventSheet(e, preset) {
     const fSerie = n ? serieDates(v, rep, hasta).filter(x => festivo(x)).length : 0;
     if ($("#efCount")) $("#efCount").textContent = n ? `Se crearán ${n} citas${fSerie ? ` · ${fSerie} ${fSerie === 1 ? "cae en festivo" : "caen en festivo"}` : ""}` : "";
     if ($("#efEnd")) $("#efEnd").textContent = sinHora || !$("#fTime").value ? "" : "· termina " + finDe($("#fTime").value, dur);
-    const tt = $("#fTitle").value.trim();
+    const tt = $("#fTitle").value.trim(); subLbl();
     box.style.setProperty("--c", tColor(type));
     box.innerHTML = `<span class="ef-sum-i">${ico(TICO[type])}</span><span class="ef-sum-t"><b class="${tt ? "" : "dim"}">${tt ? esc(tt) : "Sin nombre todavía"}</b>
       <span><em>${esc(cap1(relDay(v) || fmtShort(parseYmd(v))))}</em>${sinHora ? " · todo el día" : " · " + fmtTime($("#fTime").value) + " a " + finDe($("#fTime").value, dur)}${muni ? " · " + esc(muni.n) : ""}${n ? ` · <span class="ef-rep">${ico("recargar")}${n} citas</span>` : ""}${scope === "sig" ? ` · <span class="ef-rep">${ico("recargar")}esta y siguientes</span>` : ""}</span></span>`;
@@ -1300,6 +1307,10 @@ function openEventSheet(e, preset) {
     const clash = findClash(draft, e && e.id);
     if (clash) parts.push(`<div class="info warn">${ico("alerta")}<div>Se cruza con <b>${esc(clash.title)}</b> a las ${fmtTime(clash.time)}.</div></div>`);
     if (draft.date && draft.date < TODAY()) parts.push(`<div class="info warn">${ico("alerta")}<div>Esa fecha ya pasó. Elige hoy o un día futuro.</div></div>`);
+    const pzBox = $("#efPasada"); if (pzBox) pzBox.innerHTML = "";
+    if (pasada() && pzBox) { const n = NOW(), ahora = fmtTime(pad(n.getHours()) + ":" + pad(n.getMinutes()));
+      pzBox.innerHTML = (`<div class="info warn ef-pasada">${ico("reloj")}<div><b>Esa hora ya pasó</b> (son las ${ahora}).<br><span class="muted">${rep === "no" ? "Si ya la hiciste, queda registrada como cumplida. Si era para mañana, muévela." : "La de hoy quedará registrada como cumplida; las demás, por venir."}</span>
+        <div class="ef-pasada-a"><button type="button" class="btn sm" data-manana>${ico("agenda")}Pasar a mañana</button>${rep === "no" ? `<button type="button" class="btn sm ok" data-yahecha>${ico("check")}Ya la hice</button>` : ""}</div></div></div>`); }
     box.innerHTML = parts.join("") + (muni ? `<div class="info">${ico("carro")}<div class="muted" style="flex:1"><span class="skel" style="display:block;height:12px;width:70%;margin:3px 0 6px"></span><span class="skel" style="display:block;height:10px;width:45%"></span></div></div>` : "");
     if (!muni) return;
     const from = draft.date && draft.time ? prevLocated(draft, e && e.id) : { loc: homeLoc(), ev: null };
@@ -1313,6 +1324,10 @@ function openEventSheet(e, preset) {
       box.innerHTML = parts.join("") + `<div class="info">${ico(r.src === "vuelo" ? "avion" : "carro")}<div><b>${r.src === "local" ? "Queda en tu mismo municipio" : tripText(r)}</b> <span class="muted">· ${src}</span>${r.src === "local" ? "" : salir}</div></div>` + warn;
     });
   }
+  $("#efPasada").addEventListener("click", ev => {
+    if (ev.target.closest("[data-manana]")) { const x = parseYmd(TODAY()); x.setDate(x.getDate() + 1); $("#fDate").value = ymd(x); Haptic.tap(); Sfx.play("toque"); syncDays(); preview(); }
+    else if (ev.target.closest("[data-yahecha]")) { Haptic.tap(); $("#evForm").requestSubmit(); }
+  });
   syncDays(); preview();
   if (editing) $("#fDel").addEventListener("click", () => { closeSheet(true); confirmDelete(e.id); });
   $("#evForm").addEventListener("submit", async ev => {
@@ -1323,7 +1338,8 @@ function openEventSheet(e, preset) {
     if (!data.date || (data.date < TODAY() && !(editing && data.date === e.date)) || data.date > MAXDATE()) { toast("Elige una fecha desde hoy hasta el 31 de diciembre de " + (NOW().getFullYear() + 1) + ".", "warn", "error"); return; }
     if (!editing && S.events.some(x => norm(x.title) === norm(data.title) && x.date === data.date && (x.time || "") === (data.time || ""))) { toast("Ya tienes esa misma cita ese día a esa hora.", "warn", "error"); return; }
     const btn = ev.submitter || $("#evForm button[type=submit]"); if (btn) { if (btn.disabled) return; btn.disabled = true; }
-    const clash = findClash(data, e && e.id);
+    const clash = findClash(data, e && e.id); const yaPaso = pasada();
+    if (yaPaso && rep === "no") Object.assign(data, { done: true, missed: false });
     try {
       if (editing) {
         if (scope === "sig" && e.serie) {
@@ -1333,10 +1349,11 @@ function openEventSheet(e, preset) {
         } else { await updDoc("events", e.id, data); toast("Cambios guardados.", "ok", "guardar"); }
       } else if (rep !== "no") {
         const fechas = serieDates(data.date, rep, hasta); const sid = uid();
-        await addMany("events", fechas.map(f => ({ ...data, date: f, done: false, serie: sid, rep, repHasta: hasta })));
+        await addMany("events", fechas.map((f, k) => ({ ...data, date: f, done: yaPaso && k === 0, missed: false, serie: sid, rep, repHasta: hasta })));
         toast(`Agendado: ${data.title} · ${REP[rep].toLowerCase()} (${fechas.length} citas)`, "ok", "guardar");
       } else {
-        await addDoc("events", { ...data, done: false });
+        await addDoc("events", { done: false, ...data });
+        if (data.done) { Sfx.play("completar"); toast("Registrada como cumplida: " + data.title + " · hoy " + fmtTime(data.time), "ok", "check"); } else
         toast("Agendado: " + data.title + " · " + fmtShort(parseYmd(data.date)) + (data.time ? " · " + fmtTime(data.time) : ""), "ok", "guardar");
       }
       Haptic.success();
@@ -1550,6 +1567,7 @@ Su casa queda en ${locLabel(H)}. Lugares que usa seguido (además de los 1.122 m
 Puedes leer, crear, editar y borrar eventos, buscar huecos libres y calcular trayectos entre municipios.
 Reglas:
 - Solo se puede agendar desde hoy (${TODAY()}) hasta el ${MAXDATE()}. Nunca agendes en fechas pasadas: si lo piden, dilo y propone una fecha válida.
+- Si piden agendar hoy a una hora que ya pasó, NO la crees de una vez: pregunta si era para mañana a la misma hora o si ya la hizo. Si ya la hizo, créala con done: true (queda como cumplida).
 - Antes de crear un evento, revisa la agenda de ese día para detectar cruces; si hay cruce, avisa y propone otra hora.
 - Convierte fechas relativas ("el jueves", "mañana", "en 15 días") a fechas exactas YYYY-MM-DD y horas HH:MM de 24 h.
 - Tipos válidos: cita, compromiso, viaje, llamada, personal.
@@ -1561,14 +1579,17 @@ const TOOLS = [
     inputSchema: { type: "object", properties: { from: { type: "string" }, to: { type: "string" } }, required: ["from", "to"] },
     execute(i) { const a = parseYmd(String(i.from)); const b = parseYmd(String(i.to)); b.setHours(23, 59, 59); return eventsDigest(a, b); } },
   { name: "create_event", description: "Crea un evento. Fecha entre hoy y el 31 de diciembre del año siguiente. Devuelve el id y un aviso si se cruza con otro evento.",
-    inputSchema: { type: "object", properties: { title: { type: "string" }, type: { type: "string", enum: ["cita", "compromiso", "viaje", "llamada", "personal"] }, date: { type: "string", description: "YYYY-MM-DD" }, time: { type: "string", description: "HH:MM 24h" }, duration: { type: "number", description: "minutos" }, municipio: { type: "string", description: "Municipio o pueblo de Colombia" }, departamento: { type: "string" }, place: { type: "string" }, contact: { type: "string" }, notes: { type: "string" } }, required: ["title", "date"] },
+    inputSchema: { type: "object", properties: { title: { type: "string" }, type: { type: "string", enum: ["cita", "compromiso", "viaje", "llamada", "personal"] }, date: { type: "string", description: "YYYY-MM-DD" }, time: { type: "string", description: "HH:MM 24h" }, duration: { type: "number", description: "minutos" }, municipio: { type: "string", description: "Municipio o pueblo de Colombia" }, departamento: { type: "string" }, place: { type: "string" }, contact: { type: "string" }, notes: { type: "string" }, done: { type: "boolean", description: "true solo si ya la hizo (hora de hoy que ya pasó)" } }, required: ["title", "date"] },
     async execute(i) {
       const date = String(i.date); if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error("Fecha inválida, usa YYYY-MM-DD");
       if (date < TODAY()) throw new Error("Esa fecha ya pasó. Solo se agenda desde " + TODAY());
       if (date > MAXDATE()) throw new Error("Solo se agenda hasta " + MAXDATE());
+      const hecha = i.done === true;
+      if (date === TODAY() && i.time && !hecha && evEnd({ date, time: String(i.time), duration: Number(i.duration) || 60 }) <= NOW())
+        throw new Error("Esa hora de hoy ya pasó (son las " + fmtClock(NOW()) + "). Pregúntale si la pasa a mañana a la misma hora o si ya la hizo; en ese caso créala con done: true.");
       let m = null; if (i.municipio) { const dc = i.departamento ? Object.keys(DEPT).find(c => norm(DEPT[c]) === norm(i.departamento)) : null; m = findMuni(String(i.municipio), dc); if (!m) throw new Error("No encontré el municipio " + i.municipio); }
       const d = { title: String(i.title), type: TYPES[i.type] ? String(i.type) : "cita", date, time: i.time ? String(i.time) : "", duration: Number(i.duration) || 60,
-        ...locOf(m), place: String(i.place || ""), contact: String(i.contact || ""), notes: String(i.notes || ""), done: false };
+        ...locOf(m), place: String(i.place || ""), contact: String(i.contact || ""), notes: String(i.notes || ""), done: hecha && date === TODAY(), missed: false };
       const clash = findClash(d); const id = await addDoc("events", d); Sfx.play("guardar");
       toolNote("Agendé: " + d.title + " · " + fmtShort(parseYmd(d.date)) + (d.time ? " " + d.time : "") + (m ? " · " + m.n : ""));
       return { id, municipio: m ? muniLabel(m) : "", clash: clash ? { title: clash.title, time: clash.time } : null };

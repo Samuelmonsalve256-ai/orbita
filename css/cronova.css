@@ -2274,3 +2274,9 @@ h2{ font-weight:700; letter-spacing:-.02em; }
   #monthNext .tickets{ grid-template-columns:1fr; }
 }
 .mh-tiles b{ color:var(--text); } .mh-tiles .ok b{ color:var(--ok); }
+
+/* Aviso: hora de hoy que ya pasó */
+.ef-pasada .ef-pasada-a{ display:flex; flex-wrap:wrap; gap:8px; margin-top:10px; }
+.ef-pasada .ef-pasada-a .btn{ min-height:36px; }
+.ef-pasada .ef-pasada-a .btn:not(.ok){ background:var(--surface); color:var(--text); }
+.ef #efPasada:not(:empty){ margin-top:10px; }
