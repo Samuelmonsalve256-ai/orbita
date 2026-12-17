@@ -12,7 +12,7 @@ const pad = n => String(n).padStart(2, "0");
 const ymd = d => d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate());
 const parseYmd = s => { const [y, m, d] = String(s).split("-").map(Number); return new Date(y, (m || 1) - 1, d || 1); };
 const evStart = e => { const d = parseYmd(e.date); const [h, mi] = String(e.time || "00:00").split(":").map(Number); d.setHours(h || 0, mi || 0, 0, 0); return d; };
-const evEnd = e => new Date(evStart(e).getTime() + (Number(e.duration) || 60) * 6e4);
+const evEnd = e => { if (!e.time) { const d = parseYmd(e.date); d.setHours(23, 59, 59, 0); return d; } return new Date(evStart(e).getTime() + (Number(e.duration) || 60) * 6e4); };   // "todo el día" dura hasta la noche
 const norm = s => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().trim();
 const MONTHS = ["enero","febrero","marzo","abril","mayo","junio","julio","agosto","septiembre","octubre","noviembre","diciembre"];
 const DOWS = ["lun","mar","mié","jue","vie","sáb","dom"];
@@ -715,6 +715,64 @@ function mesCard(now, ms) {
     </div>
     <span class="mc-go">Ver reportes ${ico("der")}</span></a>`;
 }
+/* El tono del día: una frase cálida según el día, los festivos y cómo vas */
+function vibeDia(now, tdy, rest) {
+  const h = now.getHours(), dw = now.getDay();
+  const fHoy = festivo(TODAY()), fMan = festivo(ymd(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1)));
+  const pu = puentesProximos(7)[0];
+  const fecha = cap1(fmtDay(now));
+  const okHoy = tdy.length && tdy.every(e => e.done);
+  if (fHoy) return { i: "bandera", c: "var(--fest)", tag: "Festivo · " + fHoy.n, t: tdy.length ? "Festivo, pero con agenda" : "Disfruta el festivo" };
+  if (okHoy) return { i: "check", c: "var(--ok)", tag: fecha, t: "Día cumplido. Lo lograste" };
+  if (fMan) return { i: "bandera", c: "var(--fest)", tag: "Mañana es festivo", t: !tdy.length ? "Día libre y mañana festivo" : h >= 19 ? "Cierra el día: mañana descansas" : "Hoy a cumplir, mañana a descansar" };
+  const tag = pu ? "Puente a la vista" : fecha, i = pu ? "bandera" : h < 12 ? "sol" : h < 19 ? "reloj" : "luna", c = pu ? "var(--fest)" : "var(--acc)";
+  if (!tdy.length) return { i, c, tag, t: dw === 0 || dw === 6 ? "Fin de semana libre" : "Día libre, aprovéchalo" };
+  if (!rest.length && h >= 19) return { i: "luna", c, tag, t: "Cierra el día tranquilo" };
+  if (dw === 5) return { i, c, tag, t: "Viernes: cierra la semana con todo" };
+  if (dw === 1 && h < 14) return { i, c, tag, t: "Arranca la semana con calma" };
+  if (dw === 0 || dw === 6) return { i, c, tag, t: "Fin de semana a tu ritmo" };
+  return { i, c, tag, t: h < 12 ? "Vamos por un buen día" : h < 19 ? "Sigue a tu ritmo" : "Cierra el día tranquilo" };
+}
+/* Tu día en una línea: franja de horas con tus citas como bloques y la marca de "ahora" */
+const hNum = t => { const [h, m] = t.split(":").map(Number); return h + m / 60; };
+const hCorta = h => `${(h % 12) || 12} ${h < 12 || h === 24 ? "a. m." : "p. m."}`;
+function dayLine(tdy, now) {
+  const timed = tdy.filter(e => e.time).sort((x, y) => x.time.localeCompare(y.time)), allDay = tdy.filter(e => !e.time);
+  let a = 6, b = 22;
+  timed.forEach(e => { const s0 = hNum(e.time), f = s0 + (Number(e.duration) || 60) / 60; a = Math.min(a, Math.floor(s0)); b = Math.max(b, Math.ceil(f)); });
+  a = Math.max(0, a); b = Math.min(24, b);
+  const P = v => Math.max(0, Math.min(100, (v - a) / (b - a) * 100));
+  const lanes = []; const blocks = timed.map(e => { const s0 = hNum(e.time), f = s0 + (Number(e.duration) || 60) / 60;
+    let ln = lanes.findIndex(end => end <= s0); if (ln < 0) { ln = lanes.length; lanes.push(0); } lanes[ln] = f; ln = Math.min(ln, 2);
+    const st = stOf(e), c = st === "no" || st === "pend" ? "var(--bad)" : tColor(e.type);
+    return `<button type="button" class="dl-b st-${st}" data-open="${esc(e.id)}" style="--l:${P(s0).toFixed(2)}%;--w:${Math.max(P(f) - P(s0), 2.5).toFixed(2)}%;--c:${c};--ln:${ln}" aria-label="${esc(fmtTime(e.time) + " · " + e.title)}"><span>${esc(e.title)}</span></button>`; }).join("");
+  const nl = Math.min(lanes.length, 3) || 1;
+  let ticks = ""; for (let h = Math.ceil(a / 3) * 3; h <= b; h += 3) ticks += `<span style="--l:${P(h).toFixed(2)}%">${hCorta(h)}</span>`;
+  const nh = now.getHours() + now.getMinutes() / 60, inR = nh >= a && nh <= b;
+  return `<div class="dl" id="dayLine" data-a="${a}" data-b="${b}" style="--nl:${nl}">
+    <div class="dl-h"><span class="dl-k">Tu día</span>${allDay.length ? `<span class="dl-all">${ico("sol")}Todo el día: ${allDay.map(e => `<button type="button" data-open="${esc(e.id)}">${esc(e.title)}</button>`).join(", ")}</span>` : ""}${!tdy.length ? `<span class="dl-free">Sin citas hoy</span>` : ""}</div>
+    <div class="dl-track"><span class="dl-past" style="width:${inR ? P(nh).toFixed(2) : nh > b ? 100 : 0}%"></span>${blocks}${inR ? `<i class="dl-now" style="--l:${P(nh).toFixed(2)}%"></i>` : ""}</div>
+    <div class="dl-ticks">${ticks}</div></div>`;
+}
+function moveDayLine() {
+  const dl = $("#dayLine"); if (!dl) return; const a = +dl.dataset.a, b = +dl.dataset.b, n = NOW(), nh = n.getHours() + n.getMinutes() / 60;
+  const P = Math.max(0, Math.min(100, (nh - a) / (b - a) * 100)); const past = dl.querySelector(".dl-past"), mk = dl.querySelector(".dl-now");
+  if (past) past.style.width = P.toFixed(2) + "%"; if (mk) mk.style.setProperty("--l", P.toFixed(2) + "%");
+}
+/* Cierre del día: desde las 7 p. m., confirma lo de hoy de una vez */
+function cierreDia(now, tdy) {
+  if (now.getHours() < 19) return "";
+  const hechas = tdy.filter(e => evEnd(e) <= now); if (!hechas.length) return "";
+  const sinC = hechas.filter(e => stOf(e) === "pend"), ok = hechas.filter(e => e.done).length, no = hechas.filter(e => e.missed).length;
+  const nom = (PREFS.nombre || "").split(" ")[0];
+  if (!sinC.length) return `<div class="cierre card done"><span class="ci-ico">${ico("luna")}</span><div class="ci-tx"><b>Día cerrado${ok === hechas.length ? ", todo cumplido" : ""}</b><span>${ok} de ${hechas.length} ${hechas.length === 1 ? "cita cumplida" : "citas cumplidas"}${no ? ` · ${no} no ${no === 1 ? "asistida" : "asistidas"}` : ""}. Descansa${nom ? ", " + esc(nom) : ""}.</span></div>
+    <div class="mix ci-mix"><i style="--c:var(--ok);flex-grow:${ok || .001}"></i><i style="--c:var(--bad);flex-grow:${no || .001}"></i></div></div>`;
+  return `<div class="cierre card"><div class="ci-h"><span class="ci-ico">${ico("luna")}</span><div class="ci-tx"><b>¿Cómo te fue hoy?</b><span>Marca tus citas de hoy y deja tu registro al día.</span></div>
+      ${sinC.length > 1 ? `<button type="button" class="btn sm ok" id="ciTodo">${ico("check")}Todo cumplido</button>` : ""}</div>
+    <div class="ci-list">${hechas.map(e => { const st = stOf(e); return `<div class="ci-row st-${st}" style="--c:${tColor(e.type)}"><span class="ci-t" data-open="${esc(e.id)}"><b>${esc(e.title)}</b><small>${e.time ? fmtTime(e.time) : "Todo el día"} · ${esc(TYPES[e.type] || "Cita")}</small></span>
+      <span class="ci-btns"><button type="button" class="ci-b ok ${st === "ok" ? "on" : ""}" ${st === "ok" ? `data-undo="${esc(e.id)}"` : `data-done="${esc(e.id)}"`} aria-label="Cumplida" aria-pressed="${st === "ok"}">${ico("check")}<em>Sí</em></button>
+      <button type="button" class="ci-b no ${st === "no" ? "on" : ""}" ${st === "no" ? `data-undo="${esc(e.id)}"` : `data-missed="${esc(e.id)}"`} aria-label="No asistí" aria-pressed="${st === "no"}">${ico("x")}<em>No</em></button></span></div>`; }).join("")}</div></div>`;
+}
 /* ───────────────────────── INICIO ───────────────────────── */
 let nextEv = null, nextTrip = null, nextTripFor = "";
 const cap1 = s => s ? s[0].toUpperCase() + s.slice(1) : s;
@@ -728,10 +786,20 @@ function renderInicio() {
   const frase = !tdy.length ? "Hoy no tienes compromisos." : !restantes.length ? (sinConf ? `Tu agenda de hoy ya pasó. Te ${sinConf === 1 ? "falta confirmar 1 cita" : "faltan confirmar " + sinConf + " citas"}.` : `Terminaste tu agenda de hoy: ${tdy.filter(e => e.done).length} de ${tdy.length} cumplidos.`)
     : `Te ${restantes.length === 1 ? "queda" : "quedan"} <b>${restantes.length}</b> ${restantes.length === 1 ? "compromiso" : "compromisos"} hoy. El próximo: <b>${esc(restantes[0].title)}</b>${restantes[0].time ? " a las " + fmtTime(restantes[0].time) : "."}`;
   const ms = monthStats(y, mo); const closed = ms.ok + ms.no;
-  $("#hero").innerHTML = `<div class="hero-l"><div class="hero-date">${esc(cap1(fmtDay(now)))}</div><h1>${greetWord(now)}, ${esc((PREFS.nombre || "").split(" ")[0] || "")}</h1><p>${frase}</p></div>
+  const vb = vibeDia(now, tdy, restantes);
+  $("#hero").innerHTML = `<div class="hero-l"><span class="hero-tag" style="--c:${vb.c}">${ico(vb.i)}${esc(vb.tag)}</span><h1>${esc(vb.t)}</h1><p>${frase}</p>${dayLine(tdy, now)}</div>
     ${mesCard(now, ms)}`;
+  // Cierre del día (desde las 7 p. m.)
+  const ci = cierreDia(now, tdy);
+  $("#cierreBox").innerHTML = ci;
+  if ($("#ciTodo")) $("#ciTodo").addEventListener("click", async ev => {
+    const btn = ev.currentTarget; if (btn.disabled) return; btn.disabled = true;
+    const ids = tdy.filter(e => evEnd(e) <= NOW() && stOf(e) === "pend").map(e => e.id);
+    try { await updMany("events", ids.map(id => [id, { done: true, missed: false }])); Haptic.success(); Sfx.play("completar");
+      toast(`Día cerrado: ${ids.length} ${ids.length === 1 ? "cita cumplida" : "citas cumplidas"}. ¡Bien hecho!`, "ok"); renderAll();
+    } catch (err) { btn.disabled = false; toast("No se pudo guardar. Revisa la conexión.", "bad", "error"); } });
   // Citas sin confirmar (en rojo)
-  const pend = pendientes();
+  const pend = pendientes().filter(e => !(ci && e.date === t));
   $("#confirmBox").innerHTML = pend.length ? `<div class="confirm card"><div class="cf-h">${ico("alerta")}<div><b>${pend.length === 1 ? "1 cita sin confirmar" : pend.length + " citas sin confirmar"}</b><span>Ya pasaron. Dime si asististe para llevar tu registro al día.</span></div></div>
     ${pend.slice(0, 4).map(e => `<div class="cf-row"><div class="cf-ev" data-open="${esc(e.id)}"><b>${esc(e.title)}</b><span>${esc(cap1(relDayPast(e.date)))} · ${fmtTime(e.time)}</span></div><div class="cf-act"><button class="btn sm ok" data-done="${esc(e.id)}">${ico("check")}Sí asistí</button><button class="btn sm danger" data-missed="${esc(e.id)}">${ico("x")}No asistí</button></div></div>`).join("")}
     ${pend.length > 4 ? `<a class="btn sm ghost" href="#agenda">Ver las ${pend.length - 4} restantes</a>` : ""}</div>` : "";
@@ -753,15 +821,15 @@ function renderInicio() {
     nc.innerHTML = `<div class="nx-top"><span class="eyebrow">Próximo compromiso</span><span class="badge ${typeC(nextEv.type)}"><i></i>${TYPES[nextEv.type] || "Cita"}</span></div>
       <div class="next-title" data-open="${esc(nextEv.id)}">${esc(nextEv.title)}</div>
       <div class="meta-row"><span>${ico("agenda")}${esc(cap1(relDay(nextEv.date) || fmtDay(evStart(nextEv))))}</span><span>${ico("reloj")}${fmtTime(nextEv.time)}</span>${L ? `<span>${ico("pin")}${esc(locLabel(L))}${nextEv.place ? " · " + esc(nextEv.place) : ""}</span>` : ""}</div>
-      <div class="count" id="countdown"></div>
+      <div class="count2" id="countdown" role="timer"></div>
       <div id="nextTrip"></div>
-      <div class="actions">${L ? `<a class="btn sm waze" href="${wazeUrl(L)}" target="_blank" rel="noopener">${ico("nav")}Waze</a>` : ""}<button class="btn sm ok" data-done="${esc(nextEv.id)}">${ico("check")}Cumplida</button><button class="btn sm ghost" data-edit="${esc(nextEv.id)}">${ico("edit")}Editar</button></div>`;
-    updateCountdown();
+      <div class="actions">${L && !sameLoc(L, homeLoc()) ? `<a class="btn sm waze" href="${wazeUrl(L)}" target="_blank" rel="noopener">${ico("nav")}Cómo llegar</a>` : nextEv.place ? `<a class="btn sm" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(nextEv.place + (L ? ", " + L.name : ""))}" target="_blank" rel="noopener">${ico("nav")}Cómo llegar</a>` : ""}<button class="btn sm ok" data-done="${esc(nextEv.id)}">${ico("check")}Cumplida</button><button class="btn sm ghost" data-edit="${esc(nextEv.id)}">${ico("edit")}Editar</button></div>`;
+    lastCd = ""; updateCountdown();
     if (L && !sameLoc(L, homeLoc())) {
       const key = nextEv.id + rKey(homeLoc(), L);
       const paint = r => { const box = $("#nextTrip"); if (!box || !r) return;
         const leave = new Date(evStart(nextEv).getTime() - (r.min + 15) * 6e4);
-        box.innerHTML = `<div class="trip">${ico(r.src === "vuelo" ? "avion" : "carro")}<span>Desde tu casa: <b>${tripText(r)}</b></span>${r.src !== "vuelo" && nextEv.time ? `<span>· sal antes de las <b>${fmtClock(leave)} ${leave.getHours() >= 12 ? "p. m." : "a. m."}</b>${ymd(leave) !== nextEv.date ? " (" + fmtShort(leave) + ")" : ""}</span>` : ""}</div>`; };
+        box.innerHTML = `<div class="trip">${ico(r.src === "vuelo" ? "avion" : "carro")}<span>Desde tu casa: <b>${tripText(r)}</b></span>${r.src !== "vuelo" && nextEv.time ? `<span>· ${PREFS.pushSalir !== false && "Notification" in window && Notification.permission === "granted" ? "te aviso para salir a las" : "sal a las"} <b>${fmtClock(leave)} ${leave.getHours() >= 12 ? "p. m." : "a. m."}</b>${ymd(leave) !== nextEv.date ? " (" + fmtShort(leave) + ")" : ""}</span>` : ""}</div>`; };
       if (nextTripFor === key && nextTrip) paint(nextTrip);
       else { $("#nextTrip").innerHTML = `<div class="trip">${ico("carro")}<span class="skel" style="display:inline-block;width:220px;height:14px;vertical-align:middle"></span></div>`;
         routeInfo(homeLoc(), L).then(r => { nextTrip = r; nextTripFor = key; paint(r); }); }
@@ -772,18 +840,30 @@ function renderInicio() {
   $("#todayTl").innerHTML = tdy.length ? tdy.map(e => tlItem(e)).join("") : `<div class="empty">${illus("sol")}Hoy no tienes nada agendado.<button class="btn sm" data-new>${ico("plus")}Agregar algo para hoy</button></div>`;
   const wEnd = new Date(y, mo, now.getDate() + 8);
   const wk = all.filter(e => e.date > t && evStart(e) < wEnd);
-  $("#weekTl").innerHTML = wk.length ? wk.slice(0, 6).map(e => tlItem(e, true)).join("") + (wk.length > 6 ? `<a class="btn sm ghost" href="#agenda">+${wk.length - 6} más</a>` : "") : `<div class="empty">${ico("reloj")}Semana despejada.</div>`;
+  const grp = {}; wk.slice(0, 6).forEach(e => (grp[e.date] = grp[e.date] || []).push(e));
+  $("#weekTl").innerHTML = wk.length ? Object.entries(grp).map(([ds, list]) => { const dd = parseYmd(ds), fe = festivo(ds), tot = onDay(ds).length;
+      return `<div class="wd-g"><button type="button" class="wd-tile ${fe ? "fest" : ""}" data-goday="${ds}" aria-label="Ver ${esc(fmtDay(dd))} en la agenda"><small>${DOWS[(dd.getDay() + 6) % 7]}</small><b>${dd.getDate()}</b></button>
+        <div class="wd-items"><div class="wd-lbl"><b>${esc(cap1(relDay(ds) || fmtDay(dd).split(",")[0]))}</b><span>${dd.getDate()} de ${MONTHS[dd.getMonth()]} · ${tot} ${tot === 1 ? "cita" : "citas"}</span>${fe ? `<span class="wd-fest">${ico("bandera")}${esc(fe.n)}</span>` : ""}</div>${list.map(e => tlItem(e)).join("")}</div></div>`; }).join("")
+      + (wk.length > 6 ? `<a class="btn sm ghost wd-more" href="#agenda">Ver ${wk.length - 6} más en la agenda</a>` : "") : `<div class="empty">${ico("reloj")}Semana despejada.</div>`;
   const wkKey = y + "-" + mo;
   if (monthKm[wkKey] == null && MUN.length && !monthBusy[wkKey]) { monthBusy[wkKey] = 1; computeMonth(y, mo).then(() => { delete monthBusy[wkKey]; if (current === "inicio" && (monthWarn[wkKey] || []).length) renderInicio(); }); }
 }
 function relDayPast(ds) { const t = parseYmd(TODAY()), d = parseYmd(ds); const n = Math.round((t - d) / 864e5); return n === 0 ? "hoy" : n === 1 ? "ayer" : "hace " + n + " días"; }
 const dotColor = e => { const s = stOf(e); return s === "no" || s === "pend" ? "var(--bad)" : s === "ok" ? "var(--ok)" : tColor(e.type); };
+let lastCd = "";
 function updateCountdown() {
+  moveDayLine();
   const box = $("#countdown"); if (!box || !nextEv) return;
-  const ms = evStart(nextEv) - NOW();
-  if (ms <= 0) { box.innerHTML = `<div class="now"><b>Ahora</b><span>en curso</span></div>`; return; }
-  const d = Math.floor(ms / 864e5), h = Math.floor(ms % 864e5 / 36e5), m = Math.floor(ms % 36e5 / 6e4), s = Math.floor(ms % 6e4 / 1e3);
-  box.innerHTML = (d ? `<div><b>${d}</b><span>${d === 1 ? "día" : "días"}</span></div>` : "") + `<div><b>${pad(h)}</b><span>horas</span></div><div><b>${pad(m)}</b><span>min</span></div><div><b>${pad(s)}</b><span>seg</span></div>`;
+  const n = NOW(), st = evStart(nextEv), en = evEnd(nextEv), ms = st - n;
+  let k, big, sub, pct, cls = "";
+  if (ms <= 0) { pct = Math.min(100, (n - st) / Math.max(1, en - st) * 100); k = "Ahora"; big = "En curso"; sub = nextEv.time ? "termina a las " + fmtTime(pad(en.getHours()) + ":" + pad(en.getMinutes())) : "todo el día"; cls = "live"; }
+  else { const d = Math.floor(ms / 864e5), h = Math.floor(ms % 864e5 / 36e5), m = Math.floor(ms % 36e5 / 6e4);
+    k = "Faltan"; big = d ? `${d} ${d === 1 ? "día" : "días"}${h ? ` y ${h} h` : ""}` : h ? `${h} h ${m} min` : m ? `${m} min` : "menos de 1 min";
+    sub = d ? "para este compromiso" : ms < 36e5 ? "ya casi: alístate" : "para que empiece";
+    pct = Math.max(3, 100 - ms / 864e5 * 100); cls = ms < 36e5 ? "soon" : ""; }
+  const html = `<div class="c2-t"><span>${k}</span><b>${big}</b><em>${sub}</em></div><div class="c2-bar" aria-hidden="true"><i style="width:${pct.toFixed(1)}%"></i></div>`;
+  box.className = "count2 " + cls;
+  if (html !== lastCd) { lastCd = html; box.innerHTML = html; }
 }
 function tlItem(e, withDate) {
   const L = evLoc(e); const st = stOf(e);
