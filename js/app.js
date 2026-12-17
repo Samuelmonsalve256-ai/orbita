@@ -195,6 +195,7 @@ function openSheet(html, opts = {}) {
   document.addEventListener("keydown", onKey);
   sheetClose = () => { document.removeEventListener("keydown", onKey); opts.onClose && opts.onClose(); };
   sh.querySelectorAll("[data-close]").forEach(b => b.addEventListener("click", () => closeSheet()));
+  sheetDrag(sh, ov);
   setTimeout(() => { const f = sh.querySelector("[autofocus]"); if (f && matchMedia("(min-width:981px)").matches) f.focus(); }, 60);
   return sh;
 }
@@ -465,16 +466,95 @@ async function initStore() {
   if (data && data.session) await onLogin(data.session); else showLogin();
 }
 
+/* ───────────────────────── Movimiento ─────────────────────────
+   Todo dura entre 150 y 450 ms, con curvas suaves; si el sistema pide menos movimiento
+   o eliges "Reducidas" en Ajustes, todo aparece al instante. */
+const Motion = {
+  // Entrada de una sección: dirección según su orden y tarjetas escalonadas
+  enter(el, dir) {
+    if (!el) return;
+    el.style.setProperty("--dx", (dir || 0) * 18 + "px");
+    const kids = [...el.children].filter(k => !k.hidden).slice(0, 10);
+    kids.forEach((k, i) => { k.style.setProperty("--i", i); k.classList.remove("rise"); });
+    void el.offsetWidth; kids.forEach(k => k.classList.add("rise"));
+    setTimeout(() => kids.forEach(k => k.classList.remove("rise")), 900);
+    this.counters(el);
+  },
+  // Números que cuentan hasta su valor
+  counters(root) {
+    if (reduceMotion()) return;
+    root.querySelectorAll(".rep-big, .rep-k b, .hr-nums b, .mh-chip b, .cel-stats b").forEach(b => {
+      const m = b.textContent.trim().match(/^(\d{1,5})(%?)$/); if (!m || b.children.length) return;
+      const to = +m[1], suf = m[2]; if (to < 2) return; const t0 = performance.now(), D = 650 + Math.min(to, 60) * 4;
+      const step = t => { const p = Math.min(1, (t - t0) / D), e = 1 - Math.pow(1 - p, 3); b.textContent = Math.round(to * e) + suf; if (p < 1) requestAnimationFrame(step); };
+      b.textContent = "0" + suf; requestAnimationFrame(step);
+    });
+  },
+  // Indicador que se desliza en la barra de abajo y en el menú lateral
+  indicator() {
+    const tabs = $(".tabs"), a = tabs && tabs.querySelector('[aria-current="page"]');
+    if (tabs) { let ind = tabs.querySelector(".tab-ind"); if (!ind) { ind = document.createElement("i"); ind.className = "tab-ind"; tabs.append(ind); }
+      if (a && a.offsetWidth) { ind.style.opacity = 1; ind.style.transform = `translateX(${a.offsetLeft + a.offsetWidth / 2 - 14}px)`; } else ind.style.opacity = 0; }
+    const nav = $(".nav"), n = nav && nav.querySelector('a[aria-current="page"]');
+    if (nav) { let ind = nav.querySelector(".nav-ind"); if (!ind) { ind = document.createElement("i"); ind.className = "nav-ind"; nav.append(ind); }
+      if (n && n.offsetHeight) { ind.style.opacity = 1; ind.style.transform = `translateY(${n.offsetTop}px)`; ind.style.height = n.offsetHeight + "px"; } else ind.style.opacity = 0; }
+  },
+  // Cambio de contenido en el mismo lugar (mes, día, lista)
+  swap(el, cls) { if (!el || reduceMotion()) return; el.classList.remove("sw-l", "sw-r", "sw-up"); void el.offsetWidth; el.classList.add(cls || "sw-up"); }
+};
+let calDir = 0, lastPanelDay = null;
+window.addEventListener("resize", () => Motion.indicator());
+
+/* Hojas que se cierran arrastrando hacia abajo (celular) */
+function sheetDrag(sh, ov) {
+  let y0 = null, dy = 0, t0 = 0, dragging = false;
+  const can = e => matchMedia("(max-width:860px)").matches && (e.target.closest(".grab, .sheet-h") || sh.scrollTop <= 0) && !e.target.closest("input, textarea, select, button, a, .ef-days, .seg, .switch, label");
+  sh.addEventListener("touchstart", e => { if (!can(e)) return; y0 = e.touches[0].clientY; dy = 0; t0 = performance.now(); dragging = false; }, { passive: true });
+  sh.addEventListener("touchmove", e => {
+    if (y0 == null) return; dy = e.touches[0].clientY - y0;
+    if (!dragging && (dy < 6 || sh.scrollTop > 0)) { if (dy < -4) y0 = null; return; }
+    dragging = true; e.preventDefault();
+    const d = Math.max(0, dy); sh.style.transition = "none"; sh.style.transform = `translateY(${d}px)`; ov.style.background = `rgba(15,23,42,${.38 * Math.max(0, 1 - d / 500)})`;
+  }, { passive: false });
+  sh.addEventListener("touchend", () => {
+    if (y0 == null) return; y0 = null; if (!dragging) return;
+    const v = dy / Math.max(1, performance.now() - t0);
+    sh.style.transition = "transform .34s cubic-bezier(.32,.72,0,1)";
+    if (dy > 110 || v > .6) { sh.style.transform = "translateY(105%)"; ov.style.transition = "background .3s"; ov.style.background = "rgba(15,23,42,0)"; Haptic.tap(); setTimeout(() => closeSheet(true), 300); }
+    else { sh.style.transform = ""; ov.style.background = ""; setTimeout(() => { sh.style.transition = ""; }, 340); }
+  });
+}
+
+/* Deslizar el dedo para cambiar de mes */
+let swiped = false;
+function calSwipe() {
+  const cal = $("#cal"); if (!cal || cal.dataset.sw) return; cal.dataset.sw = 1;
+  let x0 = null, y0 = 0;
+  cal.addEventListener("touchstart", e => { x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; }, { passive: true });
+  cal.addEventListener("touchend", e => {
+    if (x0 == null) return; const dx = e.changedTouches[0].clientX - x0, dy = e.changedTouches[0].clientY - y0; x0 = null;
+    if (Math.abs(dx) < 50 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+    const btn = dx < 0 ? $("#calNext") : $("#calPrev"); if (!btn || btn.disabled) return;
+    swiped = true; setTimeout(() => swiped = false, 350); Haptic.tap(); btn.click();
+  });
+}
+
+/* Encabezado: sombra suave al hacer scroll */
+let hdrRaf = 0;
+window.addEventListener("scroll", () => { if (hdrRaf) return; hdrRaf = requestAnimationFrame(() => { hdrRaf = 0; const h = $(".hdr"); if (h) h.classList.toggle("scrolled", scrollY > 6); }); }, { passive: true });
+
 /* ───────────────────────── Navegación y barra superior ───────────────────────── */
 const VIEWS = ["inicio", "agenda", "reportes", "mapa", "asistente", "ajustes"];
 let current = "inicio";
 function route() {
   const h = (location.hash || "").slice(1); const prev = current;
   current = VIEWS.includes(h) ? h : "inicio";
+  const dir = Math.sign(VIEWS.indexOf(current) - VIEWS.indexOf(prev));
   VIEWS.forEach(v => { const el = $("#v-" + v); el.hidden = v !== current; if (v === current && v !== prev) { el.classList.remove("enter"); void el.offsetWidth; el.classList.add("enter"); } });
   $$("[data-v]").forEach(a => a.setAttribute("aria-current", a.dataset.v === current ? "page" : "false"));
   if (current === "mapa") startMap(); else if (MAP) MAP.stop();
-  closeSheet(true); renderAll();
+  closeSheet(true); renderAll(); Motion.indicator();
+  if (prev !== current) Motion.enter($("#v-" + current), dir);
   if (prev !== current) window.scrollTo(0, 0);
 }
 window.addEventListener("hashchange", route);
@@ -625,7 +705,7 @@ function renderInicio() {
         const leave = new Date(evStart(nextEv).getTime() - (r.min + 15) * 6e4);
         box.innerHTML = `<div class="trip">${ico(r.src === "vuelo" ? "avion" : "carro")}<span>Desde tu casa: <b>${tripText(r)}</b></span>${r.src !== "vuelo" && nextEv.time ? `<span>· sal antes de las <b>${fmtClock(leave)} ${leave.getHours() >= 12 ? "p. m." : "a. m."}</b>${ymd(leave) !== nextEv.date ? " (" + fmtShort(leave) + ")" : ""}</span>` : ""}</div>`; };
       if (nextTripFor === key && nextTrip) paint(nextTrip);
-      else { $("#nextTrip").innerHTML = `<div class="trip">${ico("carro")}Calculando el trayecto desde tu casa…</div>`;
+      else { $("#nextTrip").innerHTML = `<div class="trip">${ico("carro")}<span class="skel" style="display:inline-block;width:220px;height:14px;vertical-align:middle"></span></div>`;
         routeInfo(homeLoc(), L).then(r => { nextTrip = r; nextTripFor = key; paint(r); }); }
     }
   }
@@ -659,7 +739,7 @@ function tlItem(e, withDate) {
 /* Acciones comunes con delegación */
 document.addEventListener("click", ev => {
   const t = ev.target.closest("[data-done],[data-missed],[data-undo],[data-edit],[data-del],[data-day],[data-goday],[data-new],[data-sec]");
-  if (!t) return;
+  if (!t) return; if (swiped && t.dataset.day) return;
   if (t.dataset.done) markDone(t.dataset.done);
   else if (t.dataset.missed) markMissed(t.dataset.missed);
   else if (t.dataset.undo) markPending(t.dataset.undo);
@@ -707,8 +787,8 @@ function renderAgenda() {
     <div class="mh-stats"><div class="mh-chips"><span class="mh-chip"><b>${mEv.length}</b>${mEv.length === 1 ? "compromiso" : "compromisos"}</span><span class="mh-chip"><b style="color:var(--ok)">${mEv.filter(e => e.done).length}</b>cumplidos</span>${mEv.some(e => stOf(e) === "no" || stOf(e) === "pend") ? `<span class="mh-chip"><b style="color:var(--bad)">${mEv.filter(e => stOf(e) === "no" || stOf(e) === "pend").length}</b>sin asistir o confirmar</span>` : ""}<span class="mh-chip"><b>${away}</b>${away === 1 ? "día fuera de casa" : "días fuera de casa"}</span><span class="mh-chip"><b>${free}</b>días libres</span>${fMes ? `<span class="mh-chip fest-c"><b>${fMes}</b>${fMes === 1 ? "festivo" : "festivos"}</span>` : ""}</div>
       ${mEv.length ? `<div class="mix" title="${counts.filter(c => c[1]).map(c => TYPES[c[0]] + ": " + c[1]).join(" · ")}">${counts.filter(c => c[1]).map(c => `<i style="--c:${tColor(c[0])};flex-grow:${c[1]}"></i>`).join("")}</div>` : `<div class="dim" style="font-size:.84rem">Mes despejado: aprovecha para agendar.</div>`}</div>
     <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sm" id="calToday">Hoy</button><button class="btn sm primary" data-new ${isPastDay(selDay) ? "" : `data-newdate="${selDay}"`}>${ico("plus")}Agendar</button></div>`;
-  $("#calPrev").onclick = () => { calM = new Date(y, m - 1, 1); renderAgenda(); };
-  $("#calNext").onclick = () => { calM = new Date(y, m + 1, 1); renderAgenda(); };
+  $("#calPrev").onclick = () => { calM = new Date(y, m - 1, 1); calDir = -1; renderAgenda(); };
+  $("#calNext").onclick = () => { calM = new Date(y, m + 1, 1); calDir = 1; renderAgenda(); };
   $("#calToday").onclick = () => { calM = minMonth(); selDay = TODAY(); renderAgenda(); };
   // Cuadrícula
   const first = new Date(calM), offset = (first.getDay() + 6) % 7, start = new Date(first); start.setDate(1 - offset);
@@ -726,7 +806,8 @@ function renderAgenda() {
       ${!past && !out ? `<button type="button" class="add-mini" data-new data-newdate="${ds}" aria-label="Agendar el ${esc(fmtDay(d))}">${ico("plus")}</button>` : ""}
       ${evs.length && !past ? `<span class="load"><i style="width:${Math.round(evs.length / maxDay * 100)}%"></i></span>` : ""}</div>`;
   }
-  $("#cal").innerHTML = html;
+  $("#cal").innerHTML = html; calSwipe();
+  if (calDir) { Motion.swap($("#cal"), calDir > 0 ? "sw-l" : "sw-r"); Motion.swap($(".mh-name"), calDir > 0 ? "sw-l" : "sw-r"); calDir = 0; }
   renderDayPanel();
 }
 function renderDayPanel() {
@@ -757,6 +838,7 @@ function renderDayPanel() {
     }
   }
   $("#dayPanel").innerHTML = html;
+  if (lastPanelDay && lastPanelDay !== selDay) Motion.swap($("#dayPanel"), "sw-up"); lastPanelDay = selDay;
 }
 function evBlockStatic(e) { const L = evLoc(e); return `<button type="button" class="blk st-${stOf(e)}" data-open="${esc(e.id)}" style="--c:${dotColor(e)};position:relative;left:0">${tIco(e.type)}<div style="min-width:0"><div class="bt">${esc(e.title)}</div><div class="bs">Todo el día${L ? " · " + esc(L.name) : ""}</div></div></button>`; }
 function evCard(e) { return feedEvent(e); }
@@ -828,8 +910,8 @@ function renderFeed() {
       return gap + `<div class="fday"><div class="ftile ${d.ds === t ? "today" : ""}"><b>${dt.getDate()}</b><span>${DOWS[(dt.getDay() + 6) % 7]}</span></div>
         <div class="fday-body"><div class="fday-h">${rel ? `<span class="rel">${rel}</span>·` : ""}<span>${esc(cap1(fmtDay(dt)))}</span>${fBadge(festivo(d.ds))}</div>${d.evs.map(feedEvent).join("")}</div></div>`; }).join("")}</div>`; }).join("");
 }
-$("#vwMes").addEventListener("click", () => { agView = "mes"; renderAgenda(); });
-$("#vwLista").addEventListener("click", () => { agView = "lista"; renderAgenda(); });
+$("#vwMes").addEventListener("click", () => { if (agView === "mes") return; agView = "mes"; renderAgenda(); Motion.swap($("#calWrap"), "sw-r"); Motion.swap($("#monthHero"), "sw-r"); });
+$("#vwLista").addEventListener("click", () => { if (agView === "lista") return; agView = "lista"; renderAgenda(); Motion.swap($("#listWrap"), "sw-l"); });
 $("#feedQ").addEventListener("input", e => { feedQ = e.target.value; renderFeed(); });
 
 /* ───────────────────────── REPORTES ───────────────────────── */
@@ -849,7 +931,7 @@ function renderReportes() {
   if (!evs.length) { $("#repBody").innerHTML = `<div class="free">${ico("barras")}<b>Aún no hay datos para este periodo</b><span>Cuando tus citas vayan pasando y las marques como cumplidas o no asistidas, aquí verás cómo te va.</span></div>`; return; }
   const C = 2 * Math.PI * 42;
   const kpi = `<div class="rep-kpis">
-    <div class="card rep-main"><svg class="rep-ring" viewBox="0 0 100 100" role="img" aria-label="Asistencia ${pct == null ? "sin datos" : pct + "%"}"><circle cx="50" cy="50" r="42" class="bg"/><circle cx="50" cy="50" r="42" class="fg" stroke-dasharray="${C.toFixed(1)}" stroke-dashoffset="${(C * (1 - (pct || 0) / 100)).toFixed(1)}"/></svg>
+    <div class="card rep-main"><svg class="rep-ring" viewBox="0 0 100 100" role="img" aria-label="Asistencia ${pct == null ? "sin datos" : pct + "%"}"><circle cx="50" cy="50" r="42" class="bg"/><circle cx="50" cy="50" r="42" class="fg" style="--c0:${C.toFixed(1)}" stroke-dasharray="${C.toFixed(1)}" stroke-dashoffset="${(C * (1 - (pct || 0) / 100)).toFixed(1)}"/></svg>
       <div><div class="rep-big">${pct == null ? "—" : pct + "%"}</div><div class="rep-lbl">Asistencia</div><div class="rep-sub">${cerradas} ${cerradas === 1 ? "cita cerrada" : "citas cerradas"} en ${PER[repPer][0].toLowerCase()}</div></div></div>
     <div class="card rep-k"><span class="k-ico" style="--kb:var(--ok-bg);--kc:var(--ok)">${ico("check")}</span><b style="color:var(--ok)">${c.ok}</b><span>Cumplidas</span></div>
     <div class="card rep-k"><span class="k-ico" style="--kb:var(--bad-bg);--kc:var(--bad)">${ico("x")}</span><b style="color:var(--bad)">${c.no}</b><span>No asistidas</span></div>
@@ -860,7 +942,7 @@ function renderReportes() {
   const max = Math.max(1, ...pm.map(x => x.t)); const W = 600, H = 230, top = 26, bot = 34, bw = Math.min(56, (W - 20) / pm.length * .55), step = (W - 20) / pm.length;
   const y = v => top + (H - top - bot) * (1 - v / max);
   let bars = ""; pm.forEach((x, i) => { const cx = 10 + step * i + step / 2; let acc = 0;
-    [["ok", "var(--ok)"], ["no", "var(--bad)"], ["pend", "#f9a8b8"]].forEach(([k, col]) => { if (!x[k]) return; const y1 = y(acc + x[k]), y0 = y(acc); bars += `<rect x="${(cx - bw / 2).toFixed(1)}" y="${y1.toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(2, y0 - y1).toFixed(1)}" rx="5" fill="${col}"><title>${cap1(MONTHS[x.m.getMonth()])}: ${x[k]} ${k === "ok" ? "cumplidas" : k === "no" ? "no asistidas" : "sin confirmar"}</title></rect>`; acc += x[k]; });
+    [["ok", "var(--ok)"], ["no", "var(--bad)"], ["pend", "#f9a8b8"]].forEach(([k, col]) => { if (!x[k]) return; const y1 = y(acc + x[k]), y0 = y(acc); bars += `<rect style="--i:${i}" x="${(cx - bw / 2).toFixed(1)}" y="${y1.toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(2, y0 - y1).toFixed(1)}" rx="5" fill="${col}"><title>${cap1(MONTHS[x.m.getMonth()])}: ${x[k]} ${k === "ok" ? "cumplidas" : k === "no" ? "no asistidas" : "sin confirmar"}</title></rect>`; acc += x[k]; });
     bars += `<text x="${cx.toFixed(1)}" y="${H - 10}" text-anchor="middle" class="ax">${MONTHS[x.m.getMonth()].slice(0, 3)}</text>${x.t ? `<text x="${cx.toFixed(1)}" y="${(y(x.t) - 6).toFixed(1)}" text-anchor="middle" class="vl">${x.t}</text>` : ""}`; });
   const grid = [0, .5, 1].map(f => `<line x1="0" x2="${W}" y1="${y(max * f).toFixed(1)}" y2="${y(max * f).toFixed(1)}" class="gl"/>`).join("");
   const chart = nm > 1 ? `<div class="card"><div class="card-h"><div class="sec-t">Mes a mes</div><div class="rep-leg"><span><i style="background:var(--ok)"></i>Cumplidas</span><span><i style="background:var(--bad)"></i>No asistidas</span><span><i style="background:#f9a8b8"></i>Sin confirmar</span></div></div>
@@ -874,7 +956,7 @@ function renderReportes() {
   const lug = `<div class="card"><div class="card-h"><div class="sec-t">Fuera de casa</div><span class="meta">${Object.keys(lugares).length} ${Object.keys(lugares).length === 1 ? "municipio" : "municipios"}${kmT ? " · ~" + fmtKm(kmT) : ""}</span></div>
     ${top5.length ? `<div class="rep-rows">${top5.map(([n2, v]) => `<div class="rep-row"><span class="t-ico" style="--c:var(--acc)">${ico("pin")}</span><div class="rr-t"><b>${esc(n2)}</b><span>${v} ${v === 1 ? "visita" : "visitas"}</span></div><div class="rr-bar"><i style="width:${Math.round(v / top5[0][1] * 100)}%;--c:var(--acc)"></i></div></div>`).join("")}</div>` : `<div class="dim" style="font-size:.88rem">Todas tus citas fueron en tu municipio.</div>`}</div>`;
   const dias = [0, 0, 0, 0, 0, 0, 0]; evs.forEach(e => dias[(parseYmd(e.date).getDay() + 6) % 7]++); const dmax = Math.max(1, ...dias);
-  const sem = `<div class="card"><div class="card-h"><div class="sec-t">Tus días más ocupados</div></div><div class="rep-week">${dias.map((v, i) => `<div><span class="rw-bar"><i style="height:${Math.round(v / dmax * 100)}%"></i></span><b>${v}</b><small>${DOWS[i]}</small></div>`).join("")}</div></div>`;
+  const sem = `<div class="card"><div class="card-h"><div class="sec-t">Tus días más ocupados</div></div><div class="rep-week">${dias.map((v, i) => `<div><span class="rw-bar"><i style="--i:${i};height:${Math.round(v / dmax * 100)}%"></i></span><b>${v}</b><small>${DOWS[i]}</small></div>`).join("")}</div></div>`;
   $("#repBody").innerHTML = kpi + chart + `<div class="grid g2">${porTipo}${lug}</div>` + sem;
 }
 
@@ -976,7 +1058,7 @@ function openEventSheet(e, preset) {
     const clash = findClash(draft, e && e.id);
     if (clash) parts.push(`<div class="info warn">${ico("alerta")}<div>Se cruza con <b>${esc(clash.title)}</b> a las ${fmtTime(clash.time)}.</div></div>`);
     if (draft.date && draft.date < TODAY()) parts.push(`<div class="info warn">${ico("alerta")}<div>Esa fecha ya pasó. Elige hoy o un día futuro.</div></div>`);
-    box.innerHTML = parts.join("") + (muni ? `<div class="info">${ico("carro")}<div class="muted">Calculando el trayecto…</div></div>` : "");
+    box.innerHTML = parts.join("") + (muni ? `<div class="info">${ico("carro")}<div class="muted" style="flex:1"><span class="skel" style="display:block;height:12px;width:70%;margin:3px 0 6px"></span><span class="skel" style="display:block;height:10px;width:45%"></span></div></div>` : "");
     if (!muni) return;
     const from = draft.date && draft.time ? prevLocated(draft, e && e.id) : { loc: homeLoc(), ev: null };
     const to = { name: muni.n, dept: muni.d, lat: muni.lat, lon: muni.lon, sub: muni.sub };
@@ -1535,7 +1617,7 @@ function renderSettings() {
   <div class="card set-sec" id="s-resp"><div class="card-h"><div class="sec-t">Respaldos</div>${backups && backups.length ? `<span class="badge" style="--c:var(--ok)"><i></i>${backups.length} guardados</span>` : ""}</div>
     <div class="set-row"><div class="l"><b>Respaldo semanal automático</b><span>Cada domingo a las 11:00 p. m. se guarda una copia de todas tus citas en tu carpeta privada de CRONOVA en la nube («cronova-respaldos»). Se conservan los últimos 12.</span></div><div class="r">${sw("pResp", PREFS.respaldoSemanal !== false)}</div></div>
     <div class="set-row"><div class="l"><b>Respaldo ahora</b><span>Guarda una copia en este momento.</span></div><div class="r"><button class="btn sm primary" id="pRespNow">${ico("nube")}Hacer respaldo</button></div></div>
-    <div class="resp-list">${!session ? `<div class="dim" style="font-size:.86rem">Entra con tu cuenta para ver tus respaldos.</div>` : backups === null ? `<div class="dim" style="font-size:.86rem">Cargando respaldos…</div>` : backups.error ? `<div class="info warn">${ico("alerta")}<div>${esc(backups.error)}</div></div>` : !backups.length ? `<div class="dim" style="font-size:.86rem">Aún no hay respaldos. El primero se guarda este domingo, o toca <b>Hacer respaldo</b>.</div>` :
+    <div class="resp-list">${!session ? `<div class="dim" style="font-size:.86rem">Entra con tu cuenta para ver tus respaldos.</div>` : backups === null ? `<div class="skel skel-row"></div><div class="skel skel-row" style="width:80%"></div>` : backups.error ? `<div class="info warn">${ico("alerta")}<div>${esc(backups.error)}</div></div>` : !backups.length ? `<div class="dim" style="font-size:.86rem">Aún no hay respaldos. El primero se guarda este domingo, o toca <b>Hacer respaldo</b>.</div>` :
       backups.map(b => `<div class="resp"><span class="resp-ico">${ico("descarga")}</span><div class="resp-t"><b>${esc(backupLabel(b.name))}</b><span>${b.metadata && b.metadata.size ? Math.max(1, Math.round(b.metadata.size / 1024)) + " KB · " : ""}${/manual/.test(b.name) || /T\d{4}/.test(b.name) ? "manual" : "automático"}</span></div><div class="resp-a"><button class="btn sm" data-bdl="${esc(b.name)}">Descargar</button><button class="btn sm ghost" data-brs="${esc(b.name)}">Restaurar</button></div></div>`).join("")}</div>
     <p class="dim" style="font-size:.8rem;margin:10px 0 0">Al descargar en el iPhone, toca <b>Guardar en Archivos</b> y elige tu carpeta CRONOVA para tenerlos también en el celular.</p>
   </div>
