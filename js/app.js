@@ -92,7 +92,7 @@ const TYPES = { cita: "Cita", compromiso: "Compromiso", viaje: "Viaje", llamada:
 /* ───────────────────────── Preferencias ───────────────────────── */
 const DOR = { n: "Doradal", d: "05", lat: 5.899, lon: -74.716, sub: "Puerto Triunfo" };
 const DEF_PREFS = { nombre: "Samuel Rich", home: { name: "Bogotá D.C.", dept: "11", lat: 4.711, lon: -74.072 }, color: "indigo", fuente: "jakarta", lugares: [DOR],
-  texto: "normal", sonido: true, volumen: 0.6, anim: "completas", aviso60: true, aviso15: true, avisoSistema: false, horaResumen: "10:00", pushDiario: true, pushAntes: true, avisoAntes: 30 };
+  texto: "normal", sonido: true, volumen: 0.6, anim: "completas", aviso60: true, aviso15: true, avisoVivo: true, avisoSistema: false, horaResumen: "10:00", pushDiario: true, pushAntes: true, avisoAntes: 30 };
 let PREFS = Object.assign({}, DEF_PREFS, lsGet("cronova.prefs", {}));
 if (!PREFS.v21) { delete PREFS.tema; if (PREFS.fuente === "moderna" || PREFS.fuente === "clasica") PREFS.fuente = "jakarta"; PREFS.color = PREFS.color || "indigo";
   if (!(PREFS.lugares || []).some(p => p.n === "Doradal")) PREFS.lugares = [DOR].concat(PREFS.lugares || []); PREFS.v21 = true; lsSet("cronova.prefs", PREFS); }
@@ -877,6 +877,21 @@ document.addEventListener("click", ev => {
   else if (t.hasAttribute("data-new")) openEventSheet(null, t.dataset.newdate ? { date: t.dataset.newdate } : null);
   else if (t.dataset.sec) { ev.preventDefault(); const el = document.getElementById(t.dataset.sec); if (el) el.scrollIntoView({ behavior: reduceMotion() ? "auto" : "smooth", block: "start" }); }
 });
+/* Pregunta tipo iOS encima de todo (incluso de una hoja abierta). Devuelve el value del botón o null */
+function askConfirm(o) {
+  return new Promise(res => {
+    const ov = document.createElement("div"); ov.className = "cf-ov";
+    ov.innerHTML = `<div class="cf" role="alertdialog" aria-modal="true" aria-labelledby="cfT" aria-describedby="cfP"><div class="cf-i" style="--c:${o.color || "var(--warn)"}">${ico(o.icon || "alerta")}</div>
+      <h3 id="cfT">${esc(o.title)}</h3><p id="cfP">${o.html}</p><div class="cf-b">${o.buttons.map((b, i) => `<button type="button" class="${b.kind || ""}" data-v="${i}">${b.icon ? ico(b.icon) : ""}${esc(b.label)}</button>`).join("")}</div></div>`;
+    document.body.appendChild(ov); Sfx.play("alerta"); Haptic.tap();
+    const onK = e => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); done(null); } };
+    function done(v) { if (ov.classList.contains("out")) return; ov.classList.add("out"); document.removeEventListener("keydown", onK, true); setTimeout(() => ov.remove(), 240); res(v); }
+    ov.addEventListener("click", e => { const b = e.target.closest("[data-v]"); if (b) { Haptic.tap(); done(o.buttons[+b.dataset.v].value); } else if (e.target === ov) done(null); });
+    document.addEventListener("keydown", onK, true);
+    setTimeout(() => { const f = ov.querySelector("[data-v]"); if (f) f.focus({ preventScroll: true }); }, 60);
+  });
+}
+const ahoraTxt = () => { const n = NOW(); return fmtTime(pad(n.getHours()) + ":" + pad(n.getMinutes())); };
 function confirmDelete(id) {
   const e = S.events.find(x => x.id === id); if (!e) return;
   const sig = e.serie ? serieOf(e).filter(x => x.date >= e.date) : [];
@@ -1308,9 +1323,9 @@ function openEventSheet(e, preset) {
     if (clash) parts.push(`<div class="info warn">${ico("alerta")}<div>Se cruza con <b>${esc(clash.title)}</b> a las ${fmtTime(clash.time)}.</div></div>`);
     if (draft.date && draft.date < TODAY()) parts.push(`<div class="info warn">${ico("alerta")}<div>Esa fecha ya pasó. Elige hoy o un día futuro.</div></div>`);
     const pzBox = $("#efPasada"); if (pzBox) pzBox.innerHTML = "";
-    if (pasada() && pzBox) { const n = NOW(), ahora = fmtTime(pad(n.getHours()) + ":" + pad(n.getMinutes()));
-      pzBox.innerHTML = (`<div class="info warn ef-pasada">${ico("reloj")}<div><b>Esa hora ya pasó</b> (son las ${ahora}).<br><span class="muted">${rep === "no" ? "Si ya la hiciste, queda registrada como cumplida. Si era para mañana, muévela." : "La de hoy quedará registrada como cumplida; las demás, por venir."}</span>
-        <div class="ef-pasada-a"><button type="button" class="btn sm" data-manana>${ico("agenda")}Pasar a mañana</button>${rep === "no" ? `<button type="button" class="btn sm ok" data-yahecha>${ico("check")}Ya la hice</button>` : ""}</div></div></div>`); }
+    if (pasada() && pzBox) { const ahora = ahoraTxt();
+      pzBox.innerHTML = (`<div class="info warn ef-pasada">${ico("reloj")}<div><b>Esa hora ya pasó</b> (son las ${ahora}).<br><span class="muted">${rep === "no" ? "Si ya la hiciste, al guardar te pido confirmar y queda como cumplida. Si era para mañana, muévela." : "La de hoy quedará registrada como cumplida; las demás, por venir."}</span>
+        <div class="ef-pasada-a"><button type="button" class="btn sm" data-manana>${ico("agenda")}Pasar a mañana</button></div></div></div>`); }
     box.innerHTML = parts.join("") + (muni ? `<div class="info">${ico("carro")}<div class="muted" style="flex:1"><span class="skel" style="display:block;height:12px;width:70%;margin:3px 0 6px"></span><span class="skel" style="display:block;height:10px;width:45%"></span></div></div>` : "");
     if (!muni) return;
     const from = draft.date && draft.time ? prevLocated(draft, e && e.id) : { loc: homeLoc(), ev: null };
@@ -1325,9 +1340,9 @@ function openEventSheet(e, preset) {
     });
   }
   $("#efPasada").addEventListener("click", ev => {
-    if (ev.target.closest("[data-manana]")) { const x = parseYmd(TODAY()); x.setDate(x.getDate() + 1); $("#fDate").value = ymd(x); Haptic.tap(); Sfx.play("toque"); syncDays(); preview(); }
-    else if (ev.target.closest("[data-yahecha]")) { Haptic.tap(); $("#evForm").requestSubmit(); }
+    if (ev.target.closest("[data-manana]")) { aManana(); Haptic.tap(); Sfx.play("toque"); }
   });
+  function aManana() { const x = parseYmd(TODAY()); x.setDate(x.getDate() + 1); $("#fDate").value = ymd(x); syncDays(); preview(); }
   syncDays(); preview();
   if (editing) $("#fDel").addEventListener("click", () => { closeSheet(true); confirmDelete(e.id); });
   $("#evForm").addEventListener("submit", async ev => {
@@ -1338,6 +1353,15 @@ function openEventSheet(e, preset) {
     if (!data.date || (data.date < TODAY() && !(editing && data.date === e.date)) || data.date > MAXDATE()) { toast("Elige una fecha desde hoy hasta el 31 de diciembre de " + (NOW().getFullYear() + 1) + ".", "warn", "error"); return; }
     if (!editing && S.events.some(x => norm(x.title) === norm(data.title) && x.date === data.date && (x.time || "") === (data.time || ""))) { toast("Ya tienes esa misma cita ese día a esa hora.", "warn", "error"); return; }
     const btn = ev.submitter || $("#evForm button[type=submit]"); if (btn) { if (btn.disabled) return; btn.disabled = true; }
+    if (pasada()) {   // ¿Seguro? La hora ya pasó: se registra como cumplida o se mueve a mañana
+      const v = await askConfirm({ icon: "reloj", title: "Esa hora ya pasó",
+        html: `${editing ? "Vas a mover" : "Vas a crear"} <b>${esc(data.title)}</b> para hoy a las <b class="nw">${fmtTime(data.time)}</b> y ya son las <span class="nw">${ahoraTxt()}</span><br>¿Estás seguro? ${rep === "no" ? "Quedará registrada como <b>cumplida</b>." : "La de hoy quedará como cumplida y las demás por venir."}`,
+        buttons: [{ label: rep === "no" ? "Sí, ya la hice" : "Sí, guardar", kind: "pri", icon: "check", value: "ok" }, { label: "Mejor para mañana", icon: "agenda", value: "manana" }, { label: "Revisar", kind: "cancel", value: null }] });
+      if (btn) btn.disabled = false;
+      if (v === "manana") { aManana(); $("#evForm").requestSubmit(); return; }
+      if (v !== "ok") return;
+      if (btn) btn.disabled = true;
+    }
     const clash = findClash(data, e && e.id); const yaPaso = pasada();
     if (yaPaso && rep === "no") Object.assign(data, { done: true, missed: false });
     try {
@@ -1817,42 +1841,65 @@ function pinPad(box, onDone, opts = {}) {
     wait(sec) { busy = true; box.classList.add("locked-out"); let n = sec; const tick = () => { msg.textContent = `Demasiados intentos. Espera ${n} s`; if (n-- <= 0) { box.classList.remove("locked-out"); msg.textContent = ""; v = ""; dots(); busy = false; return; } setTimeout(tick, 1000); }; tick(); }
   };
 }
-/* Pantalla de bloqueo: reloj grande, luz suave y un resumen que no revela tus citas */
-let lkTimer = 0, fallos = 0;
-function lockNow() {
-  if (!LOCK || locked) return; locked = true;
-  const el = $("#lock"); el.hidden = false; el.classList.remove("out");
+/* Pantalla de bloqueo estilo iPhone: fecha, reloj grande, un widget que no revela tus citas,
+   Face ID abajo y código con teclas redondas. Nunca deja ver la app detrás. */
+let lkTimer = 0, fallos = 0, bioBusy = false;
+const LK_PADLOCK = `<svg viewBox="0 0 24 30" aria-hidden="true"><path class="sh" d="M6.5 13V9a5.5 5.5 0 0 1 11 0v4" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/><rect x="3" y="13" width="18" height="15" rx="4" fill="currentColor"/></svg>`;
+const privado = on => document.documentElement.classList.toggle("lk-pre", !!on);
+async function bioAuto() {
+  if (!locked || !LOCK || !LOCK.cred || bioBusy || document.hidden) return;
+  const b = $("#lkBio"); bioBusy = true; if (b) b.classList.add("scan");
+  try { await bioVerificar(); unlock(); } catch (e) { if (b) b.classList.remove("scan"); } finally { bioBusy = false; }
+}
+function lockNow(opts = {}) {
+  if (!LOCK || locked) return; locked = true; privado(true);
+  const el = $("#lock"); el.hidden = false; el.classList.remove("out", "opening");
   const n = NOW(), hoy = onDay(TODAY()).filter(e => !e.done && !e.missed && evEnd(e) >= n), fe = festivo(TODAY());
   const nom = PREFS.nombre ? PREFS.nombre.split(" ")[0] : "";
-  el.innerHTML = `<div class="lk-aura" aria-hidden="true"><i></i><i></i><i></i></div>
+  const linea = hoy.length ? `Hoy te ${hoy.length === 1 ? "queda 1 compromiso" : "quedan " + hoy.length + " compromisos"}` : fe ? "Hoy es festivo: " + esc(fe.n) : "Hoy tienes el día libre";
+  el.innerHTML = `<div class="lk-wall" aria-hidden="true"><i></i><i></i><i></i></div>
     <div class="lk-in">
-      <div class="lk-top"><div class="lk-tile"><svg viewBox="0 0 64 64"><use href="#logo-w"/></svg><span class="lk-orbit"></span></div>
-        <div class="lk-clock" id="lkClock"></div><div class="lk-date">${esc(cap1(fmtDay(n)))}</div>
-        <div class="lk-chip">${ico("candado")}<span>${esc(greetWord(n))}${nom ? ", " + esc(nom) : ""} · ${hoy.length ? `hoy te ${hoy.length === 1 ? "queda 1 compromiso" : "quedan " + hoy.length + " compromisos"}` : fe ? "hoy es festivo" : "hoy tienes el día libre"}</span></div></div>
+      <div class="lk-top">
+        <div class="lk-pad" id="lkPad">${LK_PADLOCK}</div>
+        <div class="lk-date">${esc(cap1(fmtDay(n)))}</div>
+        <div class="lk-clock" id="lkClock"></div>
+        <div class="lk-wid"><span class="lk-app"><svg viewBox="0 0 64 64"><use href="#logo-w"/></svg></span><div class="lk-wt"><small><span>CRONOVA</span><em>ahora</em></small><b>${esc(greetWord(n))}${nom ? ", " + esc(nom) : ""}</b><span>${linea}</span></div></div>
+      </div>
       <div class="lk-auth">
-        ${LOCK.cred ? `<button type="button" class="lk-bio" id="lkBio"><span class="lk-face">${ico("faceid")}</span><span><b>Desbloquear</b><small>con ${bioNombre()}</small></span></button>` : ""}
+        <div class="lk-pt" id="lkPt">Introduce tu código</div>
+        ${LOCK.cred ? `<button type="button" class="lk-bio" id="lkBio" aria-label="Desbloquear con ${bioNombre()}"><span class="lk-face">${ico("faceid")}</span><span class="lk-bt">Toca para usar ${bioNombre()}</span></button>` : ""}
         <div class="lk-pin" id="lkPin" ${LOCK.cred ? "hidden" : ""}></div>
-        ${LOCK.cred && LOCK.pin ? `<button type="button" class="lk-alt" id="lkUsePin">Usar PIN</button>` : ""}
+        <div class="lk-foot">${LOCK.cred && LOCK.pin ? `<button type="button" class="lk-alt" id="lkUsePin">Usar código</button>` : ""}${LOCK.cred && LOCK.pin ? `<button type="button" class="lk-alt" id="lkUseBio" hidden>Usar ${bioNombre()}</button>` : ""}</div>
       </div></div>`;
   const clk = () => { const c = $("#lkClock"); if (!c) return clearInterval(lkTimer); const d = NOW(); c.innerHTML = `${fmtClock(d)}<small>${d.getHours() >= 12 ? "p. m." : "a. m."}</small>`; };
   clk(); clearInterval(lkTimer); lkTimer = setInterval(clk, 1000);
   const pad = LOCK.pin ? pinPad($("#lkPin"), async p => {
-    if (await hashPin(p, LOCK.salt) === LOCK.pin) { fallos = 0; pad.ok(); setTimeout(unlock, 220); }
-    else { fallos++; if (fallos >= 5) { pad.error("PIN incorrecto"); setTimeout(() => pad.wait(30), 560); fallos = 0; } else pad.error(fallos >= 3 ? `PIN incorrecto · ${5 - fallos} ${5 - fallos === 1 ? "intento" : "intentos"} más` : "PIN incorrecto"); }
-  }) : null;
-  const showPin = () => { $("#lkPin").hidden = false; if ($("#lkUsePin")) $("#lkUsePin").hidden = true; el.classList.add("pin-on"); };
+    if (await hashPin(p, LOCK.salt) === LOCK.pin) { fallos = 0; pad.ok(); setTimeout(unlock, 160); }
+    else { fallos++; if (fallos >= 5) { pad.error("Código incorrecto"); setTimeout(() => pad.wait(30), 560); fallos = 0; } else pad.error(fallos >= 3 ? `Código incorrecto · ${5 - fallos} ${5 - fallos === 1 ? "intento" : "intentos"} más` : "Código incorrecto"); }
+  }, { hint: false }) : null;
+  const showPin = () => { $("#lkPin").hidden = false; if ($("#lkUsePin")) $("#lkUsePin").hidden = true; if ($("#lkUseBio")) $("#lkUseBio").hidden = false; el.classList.add("pin-on"); };
+  const showBio = () => { $("#lkPin").hidden = true; if ($("#lkUsePin")) $("#lkUsePin").hidden = false; if ($("#lkUseBio")) $("#lkUseBio").hidden = true; el.classList.remove("pin-on"); if (pad) pad.reset(); bioAuto(); };
   if (!LOCK.cred) el.classList.add("pin-on"); else el.classList.remove("pin-on");
-  if ($("#lkUsePin")) $("#lkUsePin").onclick = showPin;
-  if ($("#lkBio")) { $("#lkBio").onclick = async () => { $("#lkBio").classList.add("scan"); try { await bioVerificar(); unlock(); } catch (e) { $("#lkBio").classList.remove("scan"); Haptic.error(); if (LOCK.pin) showPin(); } };
-    bioVerificar().then(unlock).catch(() => {}); }   // intento automático (algunos equipos lo permiten sin tocar)
+  if ($("#lkUsePin")) $("#lkUsePin").onclick = () => { Haptic.tap(); showPin(); };
+  if ($("#lkUseBio")) $("#lkUseBio").onclick = () => { Haptic.tap(); showBio(); };
+  if ($("#lkBio")) { $("#lkBio").onclick = async () => { if (bioBusy) return; await bioAuto(); if (locked && LOCK.pin && !bioBusy) { Haptic.error(); showPin(); } };
+    if (!opts.silencioso) setTimeout(bioAuto, 350); }   // intento automático al aparecer
 }
 function unlock() {
   if (!locked) return; locked = false; Haptic.success(); Sfx.play("toque");
-  const el = $("#lock"); el.classList.add("out"); clearInterval(lkTimer); setTimeout(() => { el.hidden = true; el.innerHTML = ""; el.classList.remove("pin-on"); }, 520);
+  const el = $("#lock"); el.classList.add("opening"); clearInterval(lkTimer);
+  setTimeout(() => { privado(false); el.classList.add("out"); }, 260);                       // el candado se abre y luego sube
+  setTimeout(() => { el.hidden = true; el.innerHTML = ""; el.classList.remove("pin-on", "out", "opening"); tickReminders(); rmdNext(); }, 880);
 }
 document.addEventListener("visibilitychange", () => {
-  if (document.hidden) { hiddenAt = Date.now(); return; }
-  if (LOCK && hiddenAt && Date.now() - hiddenAt >= (Number(LOCK.after) || 0) * 60000) lockNow();
+  if (document.hidden) {
+    hiddenAt = Date.now();
+    if (LOCK && !locked) { if (!(Number(LOCK.after) > 0)) lockNow({ silencioso: true }); else privado(true); }   // la vista previa del sistema no muestra tus citas
+    return;
+  }
+  if (!LOCK) return;
+  if (locked) { bioAuto(); return; }
+  if (hiddenAt && Date.now() - hiddenAt >= (Number(LOCK.after) || 0) * 60000) lockNow(); else privado(false);
 });
 async function activarBloqueo() {
   const bio = await bioDisponible();
@@ -1876,7 +1923,7 @@ const splashT0 = performance.now();
 function hideSplash() {
   const el = $("#splash"); if (!el || el.classList.contains("out")) return;
   const wait = Math.max(0, (reduceMotion() ? 300 : 1500) - (performance.now() - splashT0));
-  setTimeout(() => { el.classList.add("out"); setTimeout(() => { el.remove(); if (LOCK) lockNow(); }, 520); }, wait);
+  setTimeout(() => { if (LOCK) lockNow(); el.classList.add("out"); setTimeout(() => { el.remove(); if (!LOCK) setTimeout(tickReminders, 900); }, 520); }, wait);
 }
 setTimeout(hideSplash, 3200);   // por si algo tarda
 
@@ -1959,7 +2006,8 @@ function renderSettings() {
     <div class="set-row"><div class="l"><b>Hora de salir</b><span>En citas fuera de tu municipio, te aviso cuándo salir según el tiempo de viaje.</span></div><div class="r">${sw("pPushSalir", PREFS.pushSalir !== false)}</div></div>
     <div class="set-row"><div class="l"><b>Resumen de la semana</b><span>Los domingos a las 7:00 p. m., tu semana que empieza.</span></div><div class="r">${sw("pPushSem", PREFS.pushSemanal !== false)}</div></div>
     <div class="set-row"><div class="l"><b>Preguntar si asististe</b><span>Una hora después de cada cita, si no la marcaste.</span></div><div class="r">${sw("pPushConf", PREFS.pushConfirmar !== false)}</div></div>
-    <div class="set-row"><div class="l"><b>Avisos dentro de la app</b><span>Mensaje y sonido 1 hora y 15 minutos antes, mientras CRONOVA está abierta.</span></div><div class="r"><span class="sw-l">1 h</span>${sw("pA60", PREFS.aviso60)}<span class="sw-l">15 min</span>${sw("pA15", PREFS.aviso15)}</div></div>
+    <div class="set-row"><div class="l"><b>Avisos dentro de la app</b><span>Una tarjeta con sonido 1 hora y 15 minutos antes, mientras CRONOVA está abierta.</span></div><div class="r"><span class="sw-l">1 h</span>${sw("pA60", PREFS.aviso60)}<span class="sw-l">15 min</span>${sw("pA15", PREFS.aviso15)}</div></div>
+    <div class="set-row"><div class="l"><b>Al empezar y al terminar</b><span>Te avisa cuando empieza la cita y, al terminar, te pregunta si la cumpliste.</span></div><div class="r">${sw("pAVivo", PREFS.avisoVivo !== false)}</div></div>
   </div>
   <div class="card set-sec" id="s-nube"><div class="card-h"><div class="sec-t">Nube</div><span class="badge" style="--c:${S.mode === "db" ? "var(--ok)" : "var(--warn)"}"><i></i>${S.mode === "db" ? "Conectada" : "Sin conexión"}</span></div>
     <dl class="kv"><dt>Cuenta</dt><dd>${esc(em || "—")}</dd><dt>Eventos</dt><dd>${S.events.length}</dd><dt>Por subir</dt><dd>${Object.keys(queue).length}</dd>
@@ -1994,6 +2042,7 @@ function renderSettings() {
   $("#pTest").onclick = () => ["guardar", "completar", "alerta"].forEach((s, i) => setTimeout(() => Sfx.play(s), i * 700));
   $("#pA60").onchange = e => savePrefs({ aviso60: e.target.checked }, true);
   $("#pA15").onchange = e => savePrefs({ aviso15: e.target.checked }, true);
+  $("#pAVivo").onchange = e => savePrefs({ avisoVivo: e.target.checked }, true);
   if ($("#pPushOn")) $("#pPushOn").onclick = activarPush;
   if ($("#pPushOff")) $("#pPushOff").onclick = desactivarPush;
   if ($("#pPushTest")) $("#pPushTest").onclick = async () => { try { const r = await pushCall("prueba"); toast(r.enviadas ? "Notificación de prueba enviada." : "No hay dispositivos con avisos activos.", r.enviadas ? "ok" : "warn", "toque"); } catch (e) { toast(pushError(e), "bad", "error"); } };
@@ -2029,22 +2078,77 @@ function renderSettings() {
 async function syncNow() { await flush(); if (session) { try { await loadAll(); saveLocal(); renderAll(); toast("Sincronizado.", "ok", "guardar"); } catch (e) { toast("No se pudo sincronizar.", "bad", "error"); } } else toast("Entra con tu cuenta para sincronizar.", "warn"); }
 $("#syncPill").addEventListener("click", syncNow);
 
-/* ───────────────────────── Recordatorios ───────────────────────── */
+/* ───────────────────────── Recordatorios ─────────────────────────
+   Mientras CRONOVA está abierta: una tarjeta flotante tipo notificación 1 h y 15 min antes,
+   cuando empieza y cuando termina (para confirmar si la cumpliste). */
 const warned = new Set(lsGet("cronova.avisados", []));
+const RMD = { q: [], cur: null, tick: 0 };
+function etapaDe(e, now) {
+  if (e.done || e.missed || !e.time) return null;
+  const m = (evStart(e) - now) / 6e4, mf = (evEnd(e) - now) / 6e4, vivo = PREFS.avisoVivo !== false;
+  if (m > 15 && m <= 60) return PREFS.aviso60 ? "60" : null;
+  if (m > 0 && m <= 15) return PREFS.aviso15 ? "15" : null;
+  if (m <= 0 && m > -10 && mf > 0) return vivo ? "ahora" : null;
+  if (mf <= 0 && mf > -180) return vivo ? "fin" : null;
+  return null;
+}
 function tickReminders() {
   const now = NOW();
   S.events.forEach(e => {
-    if (e.done || e.missed || !e.time) return; const m = (evStart(e) - now) / 6e4;
-    [[60, PREFS.aviso60], [15, PREFS.aviso15]].forEach(([th, on]) => { const k = e.id + ":" + th + ":" + e.date + e.time;
-      if (on && m > 0 && m <= th && !warned.has(k)) { warned.add(k); lsSet("cronova.avisados", [...warned].slice(-200));
-        const L = evLoc(e); const msg = `En ${Math.round(m)} min: ${e.title}${L ? " · " + L.name : ""}${e.place ? " · " + e.place : ""}`;
-        if (current === "inicio" && nextEv && nextEv.id === e.id && document.visibilityState === "visible") {   // ya está en pantalla: solo sonido y un pulso en la tarjeta
-          Sfx.play("alerta"); Haptic.tap(); const nc = $("#nextCard"); if (nc) { nc.classList.remove("ping"); void nc.offsetWidth; nc.classList.add("ping"); }
-        } else toast(msg, "warn", "alerta");
-        if (PREFS.avisoSistema && "Notification" in window && Notification.permission === "granted") { try { new Notification("CRONOVA", { body: msg, icon: "icono-180.png" }); } catch (_) {} } } });
+    const st = etapaDe(e, now); if (!st) return;
+    const k = e.id + ":" + st + ":" + e.date + e.time; if (warned.has(k)) return;
+    warned.add(k); lsSet("cronova.avisados", [...warned].slice(-300));
+    rmdPush(e.id, st);
+    if ((st === "60" || st === "15") && PREFS.avisoSistema && "Notification" in window && Notification.permission === "granted" && document.visibilityState !== "visible") {
+      const L = evLoc(e); try { new Notification("CRONOVA", { body: `En ${Math.max(1, Math.round((evStart(e) - now) / 6e4))} min: ${e.title}${L ? " · " + L.name : ""}`, icon: "icono-180.png" }); } catch (_) {} }
   });
 }
-setInterval(tickReminders, 30000);
+function rmdPush(id, st) { if (!RMD.q.some(x => x.id === id && x.st === st) && !(RMD.cur && RMD.cur.id === id && RMD.cur.st === st)) RMD.q.push({ id, st }); if (!RMD.cur) rmdNext(); }
+function rmdRoot() { let r = $("#rmdRoot"); if (!r) { r = document.createElement("div"); r.id = "rmdRoot"; r.className = "rmd-root"; document.body.appendChild(r); } return r; }
+function rmdNext() {
+  if (locked || document.hidden) { RMD.cur = null; return; }
+  const it = RMD.q.shift(); if (!it) { RMD.cur = null; return; }
+  const e = S.events.find(x => x.id === it.id); if (!e || e.done || e.missed) return rmdNext();
+  // si ya cambió de etapa (p. ej. estaba en cola y ya empezó), muestra la etapa actual
+  const st = it.st;
+  RMD.cur = { id: e.id, st };
+  const L = evLoc(e), fin = finDe(e.time, Number(e.duration) || 60);
+  const sub = [L ? L.name : "", e.place, e.contact].filter(Boolean).map(esc).join(" · ");
+  const acts = st === "fin"
+    ? `<button type="button" class="rmd-b ok" data-r="ok">${ico("check")}La cumplí</button><button type="button" class="rmd-b" data-r="no">No asistí</button>`
+    : `<button type="button" class="rmd-b" data-r="ver">${ico("info")}Ver detalles</button><button type="button" class="rmd-b" data-r="x">Entendido</button>`;
+  const el = document.createElement("div"); el.className = "rmd s-" + st; el.style.setProperty("--c", tColor(e.type));
+  el.setAttribute("role", st === "fin" ? "alertdialog" : "status"); el.setAttribute("aria-live", "assertive");
+  el.innerHTML = `<div class="rmd-h"><span class="rmd-app"><svg viewBox="0 0 64 64"><use href="#logo-w"/></svg></span><span class="rmd-src">CRONOVA</span><span class="rmd-when" data-when></span><button type="button" class="rmd-x" data-r="x" aria-label="Cerrar aviso">${ico("x")}</button></div>
+    <div class="rmd-m"><div class="rmd-ring"><svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="21"/><circle class="fg" cx="24" cy="24" r="21" pathLength="100"/></svg><span>${ico(TICO[e.type] || "cita")}</span></div>
+      <div class="rmd-tx"><b class="rmd-k" data-k></b><strong>${esc(e.title)}</strong><span>${fmtTime(e.time)} a ${fin}${sub ? " · " + sub : ""}</span></div></div>
+    <div class="rmd-a">${acts}</div><i class="rmd-bar"></i>`;
+  rmdRoot().appendChild(el);
+  const upd = () => {
+    const now = NOW(), m = Math.round((evStart(e) - now) / 6e4), mf = Math.round((evEnd(e) - now) / 6e4);
+    const k = el.querySelector("[data-k]"), w = el.querySelector("[data-when]"), fg = el.querySelector(".fg");
+    if (st === "fin") { k.textContent = "¿Cómo te fue?"; w.textContent = "terminó " + (mf > -1 ? "ahora" : "hace " + fmtDur(-mf)); fg.style.strokeDashoffset = 0; }
+    else if (st === "ahora" || m <= 0) { k.textContent = "Es ahora"; w.textContent = "ahora"; fg.style.strokeDashoffset = 0; el.classList.add("live"); }
+    else { k.textContent = "En " + fmtDur(Math.max(1, m)); w.textContent = "en " + fmtDur(Math.max(1, m)); fg.style.strokeDashoffset = Math.min(100, Math.max(0, m / 60 * 100)); }
+  };
+  upd(); const iv = setInterval(upd, 15000);
+  const life = st === "fin" ? 0 : st === "ahora" ? 30000 : 14000;
+  if (life) el.style.setProperty("--life", life + "ms"); else el.classList.add("stay");
+  Sfx.play(st === "fin" ? "toque" : "alerta"); if (st === "ahora") Haptic.success(); else Haptic.tap();
+  if (st !== "fin" && current === "inicio" && nextEv && nextEv.id === e.id) { const nc = $("#nextCard"); if (nc) { nc.classList.remove("ping"); void nc.offsetWidth; nc.classList.add("ping"); } }
+  let timer = life ? setTimeout(() => close(), life) : 0;
+  function close(dy) { if (el.classList.contains("out")) return; clearTimeout(timer); clearInterval(iv); if (dy) el.style.setProperty("--oy", dy + "px"); el.classList.add("out"); setTimeout(() => { el.remove(); RMD.cur = null; rmdNext(); }, 320); }
+  el.addEventListener("click", ev => { const b = ev.target.closest("[data-r]"); if (!b) return; const r = b.dataset.r; Haptic.tap();
+    if (r === "ok") markDone(e.id); else if (r === "no") markMissed(e.id); else if (r === "ver") { openEventDetail(e); } close(); });
+  // deslizar hacia arriba para cerrar
+  let y0 = null, dy = 0;
+  el.addEventListener("pointerdown", ev => { if (ev.target.closest("button")) return; y0 = ev.clientY; dy = 0; clearTimeout(timer); el.classList.add("drag"); el.setPointerCapture(ev.pointerId); });
+  el.addEventListener("pointermove", ev => { if (y0 == null) return; dy = Math.min(24, ev.clientY - y0); el.style.transform = `translateY(${dy < 0 ? dy : dy * .3}px)`; });
+  const end = () => { if (y0 == null) return; y0 = null; el.classList.remove("drag"); if (dy < -40) close(-160); else { el.style.transform = ""; if (life) timer = setTimeout(() => close(), 5000); } };
+  el.addEventListener("pointerup", end); el.addEventListener("pointercancel", end);
+}
+setInterval(tickReminders, 15000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden && !locked) setTimeout(() => { tickReminders(); if (!RMD.cur) rmdNext(); }, 600); });
 
 /* ───────────────────────── Render global ───────────────────────── */
 function renderAll() {

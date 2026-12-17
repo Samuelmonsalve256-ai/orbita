@@ -23,6 +23,8 @@
   // Tamaño de texto y animación antes de pintar (sin parpadeo).
   try{ var p = JSON.parse(localStorage.getItem("cronova.prefs")||"{}"); var h=document.documentElement;
     if(p.texto) h.dataset.texto=p.texto; if(p.anim) h.dataset.anim=p.anim; }catch(e){}
+  // Con bloqueo activado, la app no se pinta hasta desbloquear (nada se alcanza a ver).
+  try{ if(localStorage.getItem("cronova.bloqueo")) document.documentElement.classList.add("lk-pre"); }catch(e){}
 </script>
 </head>
 <body>
