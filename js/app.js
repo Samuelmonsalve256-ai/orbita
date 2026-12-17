@@ -181,17 +181,34 @@ const Haptic = (() => {
 
 /* ───────────────────────── Avisos y hojas ───────────────────────── */
 function toast(msg, kind, sound, action) {
-  const t = document.createElement("div"); t.className = "toast " + (kind || "");
-  const icon = kind === "ok" ? "check" : kind === "bad" ? "alerta" : kind === "warn" ? "campana" : "info";
-  t.innerHTML = `<span class="ti">${ico(icon)}</span><div class="tx">${esc(msg)}</div>${action ? `<button type="button" class="t-act">${esc(action.label)}</button>` : ""}`;
-  const box = $("#toasts"); while (box.children.length > 2) box.firstChild.remove();
-  box.appendChild(t);
+  const box = $("#toasts");
+  const icon = sound === "borrar" ? "trash" : kind === "ok" ? "check" : kind === "bad" ? "alerta" : kind === "warn" ? "campana" : "info";
+  const eyebrow = sound === "borrar" ? "Eliminado" : kind === "ok" ? "Listo" : kind === "bad" ? "Algo salió mal" : kind === "warn" ? "Atención" : "CRONOVA";
+  const dur = action ? 6500 : kind === "bad" || kind === "warn" ? 5500 : 3600;
+  const t = document.createElement("div"); t.className = "toast " + (kind || "") + (sound === "borrar" ? " del" : ""); t.setAttribute("role", kind === "bad" ? "alert" : "status");
+  t.style.setProperty("--dur", dur + "ms");
+  t.innerHTML = `<span class="ti">${ico(icon)}</span><div class="tx"><small>${eyebrow}</small><span>${esc(msg)}</span></div>${action ? `<button type="button" class="t-act">${ico("deshacer")}${esc(action.label)}</button>` : ""}
+    <button type="button" class="t-x" aria-label="Cerrar aviso">${ico("x")}</button><i class="t-bar"></i>`;
+  [...box.children].filter(x => !x.classList.contains("out")).slice(0, -2).forEach(x => x.remove());
+  box.appendChild(t); stackToasts();
   if (sound) Sfx.play(sound);
-  const close = () => { if (!t.isConnected) return; t.classList.add("out"); setTimeout(() => t.remove(), 180); };
-  if (action) t.querySelector(".t-act").addEventListener("click", () => { action.fn(); close(); Sfx.play("toque"); });
-  setTimeout(close, action ? 6500 : kind === "bad" || kind === "warn" ? 5500 : 3400);
+  if (kind === "bad") Haptic.error(); else if (kind === "ok") Haptic.tap();
+  let left = dur, t0 = performance.now(), timer = setTimeout(() => close(), dur);
+  const pause = () => { if (!timer) return; clearTimeout(timer); timer = 0; left -= performance.now() - t0; t.classList.add("paused"); };
+  const resume = () => { if (timer || !t.isConnected) return; t0 = performance.now(); timer = setTimeout(() => close(), Math.max(800, left)); t.classList.remove("paused"); };
+  function close(dir) { if (!t.isConnected || t.classList.contains("out")) return; clearTimeout(timer); if (dir) t.style.setProperty("--ox", dir + "px"); t.classList.add("out"); setTimeout(() => { t.remove(); stackToasts(); }, 260); stackToasts(); }
+  t.addEventListener("pointerenter", pause); t.addEventListener("pointerleave", resume);
+  if (action) t.querySelector(".t-act").addEventListener("click", () => { action.fn(); close(); Sfx.play("toque"); Haptic.tap(); });
+  t.querySelector(".t-x").addEventListener("click", () => close());
+  // Deslizar para cerrar
+  let x0 = null, dx = 0;
+  t.addEventListener("pointerdown", e => { if (e.target.closest("button")) return; x0 = e.clientX; dx = 0; pause(); t.setPointerCapture(e.pointerId); t.style.transition = "none"; });
+  t.addEventListener("pointermove", e => { if (x0 == null) return; dx = e.clientX - x0; t.style.transform = `translateX(${dx}px)`; t.style.opacity = String(Math.max(.2, 1 - Math.abs(dx) / 240)); });
+  const end = () => { if (x0 == null) return; x0 = null; t.style.transition = ""; if (Math.abs(dx) > 80) close(dx > 0 ? 420 : -420); else { t.style.transform = ""; t.style.opacity = ""; resume(); } };
+  t.addEventListener("pointerup", end); t.addEventListener("pointercancel", end);
   return close;
 }
+function stackToasts() { const live = [...$("#toasts").children].filter(x => !x.classList.contains("out")); live.reverse().forEach((x, k) => x.dataset.k = k); }
 let sheetClose = null;
 function openSheet(html, opts = {}) {
   closeSheet(true);
@@ -492,7 +509,7 @@ const Motion = {
   // Números que cuentan hasta su valor
   counters(root) {
     if (reduceMotion()) return;
-    root.querySelectorAll(".rep-big, .rep-k b, .hr-nums b, .mh-chip b, .cel-stats b").forEach(b => {
+    root.querySelectorAll(".rep-big, .rep-k b, .mc-stats b, .mc-pct b, .mh-t b, .cel-stats b, .rs-n").forEach(b => {
       const m = b.textContent.trim().match(/^(\d{1,5})(%?)$/); if (!m || b.children.length) return;
       const to = +m[1], suf = m[2]; if (to < 2) return; const t0 = performance.now(), D = 650 + Math.min(to, 60) * 4;
       const step = t => { const p = Math.min(1, (t - t0) / D), e = 1 - Math.pow(1 - p, 3); b.textContent = Math.round(to * e) + suf; if (p < 1) requestAnimationFrame(step); };
@@ -607,11 +624,11 @@ function monthStats(y, m) {
   const c = { total: ev.length, ok: 0, no: 0, pend: 0, fut: 0 }; ev.forEach(e => c[stOf(e)]++); return c;
 }
 function markDone(id) {
-  const e = S.events.find(x => x.id === id); if (!e) return; Haptic.success();
+  const e = S.events.find(x => x.id === id); if (!e || e.done) return; Haptic.success();
   updDoc("events", id, { done: true, missed: false }); celebrate(e);
 }
 function markMissed(id) {
-  const e = S.events.find(x => x.id === id); if (!e) return; Haptic.error();
+  const e = S.events.find(x => x.id === id); if (!e || e.missed) return; Haptic.error();
   updDoc("events", id, { done: false, missed: true }); noCumplida(e);
 }
 /* Aviso al no cumplir: sin regaños, con la opción de reagendar */
@@ -677,6 +694,27 @@ function illus(k) {
   return `<svg class="illus" viewBox="0 0 120 88" aria-hidden="true">${base}${art[k] || art.sol}</svg>`;
 }
 
+/* Anillo de porcentaje reutilizable */
+function ringSVG(pct, cls) {
+  const C = 2 * Math.PI * 40, v = pct == null ? 0 : pct;
+  const col = pct == null ? "var(--border2)" : v >= 80 ? "var(--ok)" : v >= 50 ? "#f59e0b" : "var(--bad)";
+  return `<svg class="ring ${cls || ""}" viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="40" class="r-bg"/><circle cx="50" cy="50" r="40" class="r-fg" style="--c0:${C.toFixed(1)};stroke:${col}" stroke-dasharray="${C.toFixed(1)}" stroke-dashoffset="${(C * (1 - v / 100)).toFixed(1)}"/></svg>`;
+}
+const fraseMes = (pct, closed) => !closed ? "Aún no cierras citas este mes" : pct >= 90 ? "Excelente mes: casi no fallas" : pct >= 75 ? "Vas bien, sigue así" : pct >= 50 ? "Puedes mejorar: cumple y confirma tus citas" : "Mes difícil. Cada cita cuenta";
+function mesCard(now, ms) {
+  const closed = ms.ok + ms.no, pct = closed ? Math.round(ms.ok / closed * 100) : null;
+  const dim = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate(), dia = now.getDate();
+  return `<a class="mes-card card" href="#reportes" aria-label="Tu mes: ver reportes">
+    <div class="mc-top"><div class="mc-ring">${ringSVG(pct)}<div class="mc-pct"><b>${pct == null ? "—" : pct}</b>${pct == null ? "" : "<small>%</small>"}</div></div>
+      <div class="mc-txt"><span class="mc-k">${cap1(MONTHS[now.getMonth()])} · asistencia</span><b>${fraseMes(pct, closed)}</b>
+        <span class="mc-prog"><i style="width:${Math.round(dia / dim * 100)}%"></i></span><small>Día ${dia} de ${dim} · quedan ${dim - dia} ${dim - dia === 1 ? "día" : "días"}</small></div></div>
+    <div class="mc-stats">
+      <span class="mc-s ok">${ico("check")}<b>${ms.ok}</b><em>${ms.ok === 1 ? "cumplida" : "cumplidas"}</em></span>
+      <span class="mc-s no">${ico("x")}<b>${ms.no}</b><em>${ms.no === 1 ? "no asistida" : "no asistidas"}</em></span>
+      <span class="mc-s pe">${ico("reloj")}<b>${ms.fut + ms.pend}</b><em>${ms.fut + ms.pend === 1 ? "pendiente" : "pendientes"}</em></span>
+    </div>
+    <span class="mc-go">Ver reportes ${ico("der")}</span></a>`;
+}
 /* ───────────────────────── INICIO ───────────────────────── */
 let nextEv = null, nextTrip = null, nextTripFor = "";
 const cap1 = s => s ? s[0].toUpperCase() + s.slice(1) : s;
@@ -691,10 +729,7 @@ function renderInicio() {
     : `Te ${restantes.length === 1 ? "queda" : "quedan"} <b>${restantes.length}</b> ${restantes.length === 1 ? "compromiso" : "compromisos"} hoy. El próximo: <b>${esc(restantes[0].title)}</b>${restantes[0].time ? " a las " + fmtTime(restantes[0].time) : "."}`;
   const ms = monthStats(y, mo); const closed = ms.ok + ms.no;
   $("#hero").innerHTML = `<div class="hero-l"><div class="hero-date">${esc(cap1(fmtDay(now)))}</div><h1>${greetWord(now)}, ${esc((PREFS.nombre || "").split(" ")[0] || "")}</h1><p>${frase}</p></div>
-    <a class="hero-r card" href="#reportes" aria-label="Ver reportes"><div class="hr-t">${cap1(MONTHS[mo])}</div>
-      <div class="hr-nums"><span><b style="color:var(--ok)">${ms.ok}</b>cumplidos</span><span><b style="color:var(--bad)">${ms.no}</b>no asistidos</span><span><b>${ms.fut + ms.pend}</b>pendientes</span></div>
-      <div class="mix">${ms.total ? `<i style="--c:var(--ok);flex-grow:${ms.ok}"></i><i style="--c:var(--bad);flex-grow:${ms.no}"></i><i style="--c:var(--bad);opacity:.45;flex-grow:${ms.pend}"></i><i style="--c:var(--border2);flex-grow:${ms.fut}"></i>` : ""}</div>
-      <div class="hr-s">${closed ? `${Math.round(ms.ok / closed * 100)}% de asistencia este mes` : "Aún no hay citas cerradas este mes"}</div></a>`;
+    ${mesCard(now, ms)}`;
   // Citas sin confirmar (en rojo)
   const pend = pendientes();
   $("#confirmBox").innerHTML = pend.length ? `<div class="confirm card"><div class="cf-h">${ico("alerta")}<div><b>${pend.length === 1 ? "1 cita sin confirmar" : pend.length + " citas sin confirmar"}</b><span>Ya pasaron. Dime si asististe para llevar tu registro al día.</span></div></div>
@@ -805,14 +840,28 @@ function renderAgenda() {
   const away = new Set(mEv.filter(e => { const l = evLoc(e); return l && !sameLoc(l, homeLoc()); }).map(e => e.date)).size;
   const fMes = PREFS.festivos === false ? 0 : Object.keys(festivosDe(y)).filter(k => +k.slice(5, 7) === m + 1).length;
   const counts = Object.keys(TYPES).map(k => [k, mEv.filter(e => (TYPES[e.type] ? e.type : "cita") === k).length]);
-  $("#monthHero").innerHTML = `<div class="mh-nav"><button class="icon-btn" id="calPrev" aria-label="Mes anterior" ${calM <= minMonth() ? "disabled" : ""}>${ico("izq")}</button>
-      <div class="mh-name"><b>${MONTHS[m]}</b><span>${y}</span></div><button class="icon-btn" id="calNext" aria-label="Mes siguiente" ${calM >= maxMonth() ? "disabled" : ""}>${ico("der")}</button></div>
-    <div class="mh-stats"><div class="mh-chips"><span class="mh-chip"><b>${mEv.length}</b>${mEv.length === 1 ? "compromiso" : "compromisos"}</span><span class="mh-chip"><b style="color:var(--ok)">${mEv.filter(e => e.done).length}</b>cumplidos</span>${mEv.some(e => stOf(e) === "no" || stOf(e) === "pend") ? `<span class="mh-chip"><b style="color:var(--bad)">${mEv.filter(e => stOf(e) === "no" || stOf(e) === "pend").length}</b>sin asistir o confirmar</span>` : ""}<span class="mh-chip"><b>${away}</b>${away === 1 ? "día fuera de casa" : "días fuera de casa"}</span><span class="mh-chip"><b>${free}</b>días libres</span>${fMes ? `<span class="mh-chip fest-c"><b>${fMes}</b>${fMes === 1 ? "festivo" : "festivos"}</span>` : ""}</div>
-      ${mEv.length ? `<div class="mix" title="${counts.filter(c => c[1]).map(c => TYPES[c[0]] + ": " + c[1]).join(" · ")}">${counts.filter(c => c[1]).map(c => `<i style="--c:${tColor(c[0])};flex-grow:${c[1]}"></i>`).join("")}</div>` : `<div class="dim" style="font-size:.84rem">Mes despejado: aprovecha para agendar.</div>`}</div>
-    <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sm" id="calToday">Hoy</button><button class="btn sm primary" data-new ${isPastDay(selDay) ? "" : `data-newdate="${selDay}"`}>${ico("plus")}Agendar</button></div>`;
+  const nOk = mEv.filter(e => e.done).length, nMal = mEv.filter(e => stOf(e) === "no" || stOf(e) === "pend").length, nFut = mEv.filter(e => stOf(e) === "fut").length;
+  const esHoyMes = y === NOW().getFullYear() && m === NOW().getMonth();
+  const tile = (cls, ic, n, lbl, hint) => `<div class="mh-t ${cls}"><span class="mh-i">${ico(ic)}</span><div><b>${n}</b><span>${lbl}</span>${hint ? `<small>${hint}</small>` : ""}</div></div>`;
+  $("#monthHero").innerHTML = `<div class="mh-head">
+      <div class="mh-nav"><button class="icon-btn" id="calPrev" aria-label="Mes anterior" ${calM <= minMonth() ? "disabled" : ""}>${ico("izq")}</button>
+        <div class="mh-name"><b>${MONTHS[m]}</b><span>${y}${esHoyMes ? " · este mes" : ""}</span></div>
+        <button class="icon-btn" id="calNext" aria-label="Mes siguiente" ${calM >= maxMonth() ? "disabled" : ""}>${ico("der")}</button></div>
+      <div class="mh-acts">${esHoyMes ? "" : `<button class="btn sm" id="calToday">${ico("agenda")}Hoy</button>`}<button class="btn sm primary" data-new ${isPastDay(selDay) ? "" : `data-newdate="${selDay}"`}>${ico("plus")}Agendar</button></div></div>
+    <div class="mh-tiles">
+      ${tile("acc", "agenda", mEv.length, mEv.length === 1 ? "compromiso" : "compromisos", nFut ? `${nFut} por venir` : "")}
+      ${tile("ok", "check", nOk, nOk === 1 ? "cumplido" : "cumplidos", "")}
+      ${nMal ? tile("bad", "alerta", nMal, "sin asistir o confirmar", "") : ""}
+      ${tile("viaje", "carro", away, away === 1 ? "día fuera de casa" : "días fuera de casa", "")}
+      ${tile("libre", "sol", free, free === 1 ? "día libre" : "días libres", "")}
+      ${fMes ? tile("fest", "bandera", fMes, fMes === 1 ? "festivo" : "festivos", "") : ""}
+    </div>
+    ${mEv.length ? `<div class="mh-mix"><div class="mix">${counts.filter(c => c[1]).map(c => `<i style="--c:${tColor(c[0])};flex-grow:${c[1]}"></i>`).join("")}</div>
+      <div class="mh-leg">${counts.filter(c => c[1]).map(c => `<span><i style="background:${tColor(c[0])}"></i>${TYPES[c[0]]} <b>${c[1]}</b></span>`).join("")}</div></div>`
+      : `<div class="mh-empty">${ico("sol")}Mes despejado: aprovecha para agendar.</div>`}`;
   $("#calPrev").onclick = () => { calM = new Date(y, m - 1, 1); calDir = -1; renderAgenda(); };
   $("#calNext").onclick = () => { calM = new Date(y, m + 1, 1); calDir = 1; renderAgenda(); };
-  $("#calToday").onclick = () => { calM = minMonth(); selDay = TODAY(); renderAgenda(); };
+  if ($("#calToday")) $("#calToday").onclick = () => { calDir = calM > minMonth() ? -1 : 1; calM = minMonth(); selDay = TODAY(); renderAgenda(); };
   // Cuadrícula
   const first = new Date(calM), offset = (first.getDay() + 6) % 7, start = new Date(first); start.setDate(1 - offset);
   const maxDay = Math.max(1, ...Array.from({ length: dim }, (_, i) => onDay(y + "-" + pad(m + 1) + "-" + pad(i + 1)).length));
@@ -908,6 +957,12 @@ function feedEvent(e) {
     <div class="mid">${tIco(e.type)}<div style="min-width:0"><div class="ttl">${esc(e.title)}</div><div class="sub">${esc(TYPES[e.type] || "Cita")}${L ? " · " + esc(locLabel(L)) : ""}${e.place ? " · " + esc(e.place) : ""}</div></div></div>
     <div class="chips">${ST_LABEL[st] ? stBadge(e) : soon != null && soon > 0 && soon < 180 ? `<span class="badge" style="--c:var(--bad)"><i></i>en ${fmtDur(soon)}</span>` : dl > 1 ? `<span class="badge"><i></i>en ${dl} días</span>` : ""}${away ? `<span class="badge" style="--c:var(--t-viaje)">${ico("carro")}Fuera de casa</span>` : ""}</div></button>`;
 }
+/* En el día de hoy, una línea "Ahora" entre lo que ya pasó y lo que viene */
+function conAhora(evs) {
+  const n = NOW(); let out = "", puesto = false;
+  evs.forEach(e => { if (!puesto && e.time && evStart(e) > n) { out += `<div class="now-line"><span>Ahora · ${fmtTime(pad(n.getHours()) + ":" + pad(n.getMinutes()))}</span></div>`; puesto = true; } out += feedEvent(e); });
+  return out;
+}
 function weekLabel(monday) {
   const t = parseYmd(TODAY()); const tm = new Date(t); tm.setDate(t.getDate() - ((t.getDay() + 6) % 7));
   const diff = Math.round((monday - tm) / (7 * 864e5)); const sun = new Date(monday); sun.setDate(monday.getDate() + 6);
@@ -930,12 +985,13 @@ function renderFeed() {
       if (prev) { const g = Math.round((dt - parseYmd(prev)) / 864e5) - 1; if (g >= 1) { const fs = []; for (let k = 1; k <= g; k++) { const x = new Date(parseYmd(prev)); x.setDate(x.getDate() + k); const f = festivo(ymd(x)); if (f) fs.push(f.corto + " (" + fCorto(x) + ")"); }
         gap = `<div class="gap">${g === 1 ? "1 día libre" : g + " días libres"}${fs.length ? ` <span class="gap-f">${ico("bandera")}${esc(fs.join(" · "))}</span>` : ""}</div>`; } }
       prev = d.ds; const rel = relDay(d.ds);
-      return gap + `<div class="fday"><div class="ftile ${d.ds === t ? "today" : ""}"><b>${dt.getDate()}</b><span>${DOWS[(dt.getDay() + 6) % 7]}</span></div>
-        <div class="fday-body"><div class="fday-h">${rel ? `<span class="rel">${rel}</span>·` : ""}<span>${esc(cap1(fmtDay(dt)))}</span>${fBadge(festivo(d.ds))}</div>${d.evs.map(feedEvent).join("")}</div></div>`; }).join("")}</div>`; }).join("");
+      return gap + `<div class="fday ${d.ds === t ? "is-today" : ""}"><div class="ftile ${d.ds === t ? "today" : ""} ${festivo(d.ds) ? "fest" : ""}"><b>${dt.getDate()}</b><span>${DOWS[(dt.getDay() + 6) % 7]}</span></div>
+        <div class="fday-body"><div class="fday-h">${rel ? `<span class="rel">${rel}</span>·` : ""}<span>${esc(cap1(fmtDay(dt)))}</span>${fBadge(festivo(d.ds))}</div>${d.ds === t ? conAhora(d.evs) : d.evs.map(feedEvent).join("")}</div></div>`; }).join("")}</div>`; }).join("");
 }
 $("#vwMes").addEventListener("click", () => { if (agView === "mes") return; agView = "mes"; renderAgenda(); Motion.swap($("#calWrap"), "sw-r"); Motion.swap($("#monthHero"), "sw-r"); });
 $("#vwLista").addEventListener("click", () => { if (agView === "lista") return; agView = "lista"; renderAgenda(); Motion.swap($("#listWrap"), "sw-l"); });
 $("#feedQ").addEventListener("input", e => { feedQ = e.target.value; renderFeed(); });
+addClear($("#feedQ"));
 
 /* ───────────────────────── REPORTES ───────────────────────── */
 let repPer = "6m";
@@ -1189,7 +1245,12 @@ async function startMap() {
     $("#mapBox").insertAdjacentHTML("beforeend", `<div class="legend-reg" aria-label="Regiones">${MAP.regions().map(r => `<span><i style="--c:${r.c || "color-mix(in srgb,var(--acc) 62%,#fff)"}"></i>${r.n}</span>`).join("")}</div>`);
     $("#mHome").onclick = () => { const h = homeLoc(); MAP.flyTo(h.lat, h.lon, 1.5); };
     $("#mFit").onclick = () => fitMonth();
-    makeCombo($("#mapSearchBox"), $("#mapSearch"), p => { MAP.flyTo(p.lat, p.lon, 1.4); setTimeout(() => showTip(p, MAP.screenOf(p.lat, p.lon)), reduceMotion() ? 30 : 950); });
+    makeCombo($("#mapSearchBox"), $("#mapSearch"), p => { MAP.flyTo(p.lat, p.lon, 1.4); syncMapClear(); setTimeout(() => showTip(p, MAP.screenOf(p.lat, p.lon)), reduceMotion() ? 30 : 950); });
+    const syncMapClear = addClear($("#mapSearch"), () => closeTip());
+    // Si mueves el globo, la ficha del lugar se cierra (ya no apunta al sitio)
+    let dn = null; $("#mapCanvas").addEventListener("pointerdown", e => { dn = { x: e.clientX, y: e.clientY }; });
+    $("#mapCanvas").addEventListener("pointermove", e => { if (dn && tipEl && Math.hypot(e.clientX - dn.x, e.clientY - dn.y) > 8) closeTip(); });
+    window.addEventListener("pointerup", () => { dn = null; });
     MAP.start(); renderMapPanel(true); return;
   }
   MAP.start(); renderMapPanel();
@@ -1236,17 +1297,28 @@ function renderMapPanel(first) {
 $("#mapPrev").addEventListener("click", () => { mapM = new Date(mapM.getFullYear(), mapM.getMonth() - 1, 1); renderMapPanel(); });
 $("#mapNext").addEventListener("click", () => { mapM = new Date(mapM.getFullYear(), mapM.getMonth() + 1, 1); renderMapPanel(); });
 let tipEl = null;
-function closeTip() { if (tipEl) { tipEl.remove(); tipEl = null; } }
+function closeTip() { if (!tipEl) return; const t = tipEl; tipEl = null; t.classList.add("out"); setTimeout(() => t.remove(), 180); }
+document.addEventListener("keydown", e => { if (e.key !== "Escape") return; if (tipEl) closeTip(); const cp = $("#colorPop"); if (cp && !cp.hidden) cp.hidden = true; });
+/* Botón para borrar una búsqueda */
+function addClear(input, onClear) {
+  const b = document.createElement("button"); b.type = "button"; b.className = "in-clear"; b.setAttribute("aria-label", "Borrar búsqueda"); b.innerHTML = ico("x"); b.hidden = !input.value;
+  input.insertAdjacentElement("afterend", b);
+  input.addEventListener("input", () => { b.hidden = !input.value; });
+  b.addEventListener("pointerdown", e => e.preventDefault());
+  b.addEventListener("click", () => { input.value = ""; b.hidden = true; input.dispatchEvent(new Event("input", { bubbles: true })); onClear && onClear(); Haptic.tap(); });
+  return () => { b.hidden = !input.value; };
+}
 function showTip(p, at, isHomePin, events) {
   closeTip(); if (!p || !at) return;
   const H = homeLoc(); const L = { name: p.n, dept: p.d, lat: p.lat, lon: p.lon, sub: p.sub };
   const box = $("#mapBox"); const bw = box.clientWidth, bh = box.clientHeight;
-  tipEl = document.createElement("div"); tipEl.className = "map-tip";
+  tipEl = document.createElement("div"); tipEl.className = "map-tip"; tipEl.setAttribute("role", "dialog"); tipEl.setAttribute("aria-label", p.n);
   tipEl.style.left = Math.max(12, Math.min(bw - 252, at.x - 120)) + "px"; tipEl.style.top = Math.max(60, Math.min(bh - 190, at.y - 175)) + "px";
   const isHome = isHomePin || sameLoc(L, H);
-  tipEl.innerHTML = `<div class="t">${esc(p.n)}</div><div class="s">${esc(placeSub(p))}${events && events.length ? "<br>" + events.map(e => esc(fmtShort(evStart(e)) + " · " + e.title)).join("<br>") : ""}<br><span id="tipTrip">${isHome ? "Aquí está tu casa" : "Calculando desde tu casa…"}</span></div>
+  tipEl.innerHTML = `<button type="button" class="tip-x" aria-label="Cerrar">${ico("x")}</button><div class="t">${esc(p.n)}</div><div class="s">${esc(placeSub(p))}${events && events.length ? "<br>" + events.map(e => esc(fmtShort(evStart(e)) + " · " + e.title)).join("<br>") : ""}<br><span id="tipTrip">${isHome ? "Aquí está tu casa" : "Calculando desde tu casa…"}</span></div>
     <div class="acts"><button class="btn sm primary" id="tipNew">${ico("plus")}Cita aquí</button>${isHome ? "" : `<button class="btn sm" id="tipHome">${ico("casa")}Es mi casa</button>`}<a class="btn sm waze" href="${wazeUrl(L)}" target="_blank" rel="noopener">${ico("nav")}Waze</a></div>`;
-  box.appendChild(tipEl);
+  box.appendChild(tipEl); Haptic.tap();
+  tipEl.querySelector(".tip-x").onclick = () => closeTip();
   $("#tipNew").onclick = () => openEventSheet(null, { muni: p });
   if (!isHome) { $("#tipHome").onclick = () => { setHome(L); closeTip(); }; routeInfo(H, L).then(r => { const t = $("#tipTrip"); if (t && r) t.textContent = "Desde tu casa: " + tripText(r); }); }
 }
@@ -1528,34 +1600,71 @@ async function bioVerificar() {
   await navigator.credentials.get({ publicKey: { challenge: rnd(32), allowCredentials: [{ type: "public-key", id: ub64(LOCK.cred), transports: ["internal"] }], userVerification: "required", timeout: 60000 } });
 }
 /* Teclado del PIN (4 dígitos) */
-function pinPad(box, onDone) {
-  let v = "";
-  box.innerHTML = `<div class="pin-dots">${"<i></i>".repeat(4)}</div><div class="pin-keys">${[1, 2, 3, 4, 5, 6, 7, 8, 9, "", 0, "⌫"].map(k => k === "" ? "<span></span>" : `<button type="button" data-k="${k}" aria-label="${k === "⌫" ? "Borrar" : k}">${k}</button>`).join("")}</div>`;
-  const dots = () => box.querySelectorAll(".pin-dots i").forEach((d, i) => d.classList.toggle("on", i < v.length));
-  box.querySelectorAll("[data-k]").forEach(b => b.addEventListener("click", () => {
-    const k = b.dataset.k; Haptic.tap();
+function pinPad(box, onDone, opts = {}) {
+  let v = "", busy = false;
+  box.innerHTML = `<div class="pin-dots" role="status" aria-live="polite" aria-label="PIN de 4 números">${"<i><b></b></i>".repeat(4)}</div><div class="pin-msg" aria-live="assertive"></div>
+    <div class="pin-keys">${[1, 2, 3, 4, 5, 6, 7, 8, 9, "", 0, "⌫"].map(k => k === "" ? "<span></span>" : `<button type="button" class="${k === "⌫" ? "pk-del" : ""}" data-k="${k}" aria-label="${k === "⌫" ? "Borrar" : k}">${k === "⌫" ? '<svg class="ico" viewBox="0 0 24 24"><path d="M9 5h11v14H9l-6-7z"/><path d="M13 9.5l5 5M18 9.5l-5 5"/></svg>' : k}</button>`).join("")}</div>
+    ${opts.hint === false ? "" : `<div class="pin-hint">${matchMedia("(hover:hover)").matches ? "También puedes escribirlo con el teclado" : ""}</div>`}`;
+  const dotsEl = box.querySelector(".pin-dots"), msg = box.querySelector(".pin-msg");
+  const dots = () => dotsEl.querySelectorAll("i").forEach((d, i) => d.classList.toggle("on", i < v.length));
+  const press = k => {
+    if (busy) return; Haptic.tap();
+    const b = box.querySelector(`[data-k="${k}"]`); if (b) { b.classList.remove("hit"); void b.offsetWidth; b.classList.add("hit"); }
     if (k === "⌫") v = v.slice(0, -1); else if (v.length < 4) v += k;
-    dots(); if (v.length === 4) { const p = v; setTimeout(() => { v = ""; dots(); onDone(p); }, 140); }
-  }));
-  return { error() { const d = box.querySelector(".pin-dots"); d.classList.add("shake"); Haptic.error(); setTimeout(() => d.classList.remove("shake"), 450); } };
+    msg.textContent = ""; dots();
+    if (v.length === 4) { busy = true; const p = v; setTimeout(() => { onDone(p); }, 160); }
+  };
+  box.querySelectorAll("[data-k]").forEach(b => {
+    b.addEventListener("pointerdown", e => { e.preventDefault(); press(b.dataset.k); });     // responde al tocar, no al soltar
+    b.addEventListener("click", e => { if (e.detail === 0) press(b.dataset.k); });           // Enter o espacio con el teclado
+  });
+  const onKey = e => {
+    if (!box.isConnected) return document.removeEventListener("keydown", onKey);
+    if (box.offsetParent === null) return;
+    if (/^[0-9]$/.test(e.key)) { e.preventDefault(); press(e.key); }
+    else if (e.key === "Backspace") { e.preventDefault(); press("⌫"); }
+    else if (e.key === "Escape") { v = ""; dots(); }
+  };
+  document.addEventListener("keydown", onKey);
+  return {
+    error(t) { dotsEl.classList.add("shake", "bad"); Haptic.error(); msg.textContent = t || "PIN incorrecto"; setTimeout(() => { dotsEl.classList.remove("shake", "bad"); v = ""; dots(); busy = false; }, 520); },
+    ok() { dotsEl.classList.add("good"); },
+    reset() { v = ""; dots(); busy = false; },
+    wait(sec) { busy = true; box.classList.add("locked-out"); let n = sec; const tick = () => { msg.textContent = `Demasiados intentos. Espera ${n} s`; if (n-- <= 0) { box.classList.remove("locked-out"); msg.textContent = ""; v = ""; dots(); busy = false; return; } setTimeout(tick, 1000); }; tick(); }
+  };
 }
-/* Pantalla de bloqueo */
+/* Pantalla de bloqueo: reloj grande, luz suave y un resumen que no revela tus citas */
+let lkTimer = 0, fallos = 0;
 function lockNow() {
   if (!LOCK || locked) return; locked = true;
   const el = $("#lock"); el.hidden = false; el.classList.remove("out");
-  el.innerHTML = `<div class="lk-in"><div class="lk-tile"><svg viewBox="0 0 64 64"><use href="#logo-w"/></svg></div>
-    <div class="lk-t">CRONOVA está bloqueada</div><div class="lk-s">${esc(greetWord(NOW()))}${PREFS.nombre ? ", " + esc(PREFS.nombre.split(" ")[0]) : ""}</div>
-    ${LOCK.cred ? `<button type="button" class="btn primary lk-bio" id="lkBio">${ico("perfil")}Desbloquear con ${bioNombre()}</button>` : ""}
-    <div class="lk-pin" id="lkPin" ${LOCK.cred ? "hidden" : ""}></div>
-    ${LOCK.cred && LOCK.pin ? `<button type="button" class="btn ghost sm" id="lkUsePin">Usar PIN</button>` : ""}</div>`;
-  const pad = LOCK.pin ? pinPad($("#lkPin"), async p => { if (await hashPin(p, LOCK.salt) === LOCK.pin) unlock(); else pad.error(); }) : null;
-  if ($("#lkUsePin")) $("#lkUsePin").onclick = () => { $("#lkPin").hidden = false; $("#lkUsePin").hidden = true; };
-  if ($("#lkBio")) { $("#lkBio").onclick = async () => { try { await bioVerificar(); unlock(); } catch (e) { Haptic.error(); if (LOCK.pin) { $("#lkPin").hidden = false; if ($("#lkUsePin")) $("#lkUsePin").hidden = true; } } };
+  const n = NOW(), hoy = onDay(TODAY()).filter(e => !e.done && !e.missed && evEnd(e) >= n), fe = festivo(TODAY());
+  const nom = PREFS.nombre ? PREFS.nombre.split(" ")[0] : "";
+  el.innerHTML = `<div class="lk-aura" aria-hidden="true"><i></i><i></i><i></i></div>
+    <div class="lk-in">
+      <div class="lk-top"><div class="lk-tile"><svg viewBox="0 0 64 64"><use href="#logo-w"/></svg><span class="lk-orbit"></span></div>
+        <div class="lk-clock" id="lkClock"></div><div class="lk-date">${esc(cap1(fmtDay(n)))}</div>
+        <div class="lk-chip">${ico("candado")}<span>${esc(greetWord(n))}${nom ? ", " + esc(nom) : ""} · ${hoy.length ? `hoy te ${hoy.length === 1 ? "queda 1 compromiso" : "quedan " + hoy.length + " compromisos"}` : fe ? "hoy es festivo" : "hoy tienes el día libre"}</span></div></div>
+      <div class="lk-auth">
+        ${LOCK.cred ? `<button type="button" class="lk-bio" id="lkBio"><span class="lk-face">${ico("faceid")}</span><span><b>Desbloquear</b><small>con ${bioNombre()}</small></span></button>` : ""}
+        <div class="lk-pin" id="lkPin" ${LOCK.cred ? "hidden" : ""}></div>
+        ${LOCK.cred && LOCK.pin ? `<button type="button" class="lk-alt" id="lkUsePin">Usar PIN</button>` : ""}
+      </div></div>`;
+  const clk = () => { const c = $("#lkClock"); if (!c) return clearInterval(lkTimer); const d = NOW(); c.innerHTML = `${fmtClock(d)}<small>${d.getHours() >= 12 ? "p. m." : "a. m."}</small>`; };
+  clk(); clearInterval(lkTimer); lkTimer = setInterval(clk, 1000);
+  const pad = LOCK.pin ? pinPad($("#lkPin"), async p => {
+    if (await hashPin(p, LOCK.salt) === LOCK.pin) { fallos = 0; pad.ok(); setTimeout(unlock, 220); }
+    else { fallos++; if (fallos >= 5) { pad.error("PIN incorrecto"); setTimeout(() => pad.wait(30), 560); fallos = 0; } else pad.error(fallos >= 3 ? `PIN incorrecto · ${5 - fallos} ${5 - fallos === 1 ? "intento" : "intentos"} más` : "PIN incorrecto"); }
+  }) : null;
+  const showPin = () => { $("#lkPin").hidden = false; if ($("#lkUsePin")) $("#lkUsePin").hidden = true; el.classList.add("pin-on"); };
+  if (!LOCK.cred) el.classList.add("pin-on"); else el.classList.remove("pin-on");
+  if ($("#lkUsePin")) $("#lkUsePin").onclick = showPin;
+  if ($("#lkBio")) { $("#lkBio").onclick = async () => { $("#lkBio").classList.add("scan"); try { await bioVerificar(); unlock(); } catch (e) { $("#lkBio").classList.remove("scan"); Haptic.error(); if (LOCK.pin) showPin(); } };
     bioVerificar().then(unlock).catch(() => {}); }   // intento automático (algunos equipos lo permiten sin tocar)
 }
 function unlock() {
   if (!locked) return; locked = false; Haptic.success(); Sfx.play("toque");
-  const el = $("#lock"); el.classList.add("out"); setTimeout(() => { el.hidden = true; el.innerHTML = ""; }, 380);
+  const el = $("#lock"); el.classList.add("out"); clearInterval(lkTimer); setTimeout(() => { el.hidden = true; el.innerHTML = ""; el.classList.remove("pin-on"); }, 520);
 }
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) { hiddenAt = Date.now(); return; }
@@ -1569,8 +1678,8 @@ async function activarBloqueo() {
     <div id="bkPinBox" ${bio ? "hidden" : ""}><div class="pin-lbl" id="bkPinLbl">Crea tu PIN</div><div class="lk-pin" id="bkPin"></div></div>`, { label: "Activar bloqueo" });
   let cred = null, first = null;
   const startPin = () => { $("#bkPinBox").hidden = false; const pad = pinPad($("#bkPin"), async p => {
-    if (!first) { first = p; $("#bkPinLbl").textContent = "Confírmalo"; return; }
-    if (p !== first) { first = null; $("#bkPinLbl").textContent = "No coinciden. Crea tu PIN de nuevo"; pad.error(); return; }
+    if (!first) { first = p; $("#bkPinLbl").textContent = "Escríbelo otra vez para confirmar"; pad.reset(); return; }
+    if (p !== first) { first = null; $("#bkPinLbl").textContent = "Crea tu PIN"; pad.error("No coinciden. Empieza de nuevo"); return; }
     const salt = b64u(rnd(12)); LOCK = { cred, pin: await hashPin(p, salt), salt, after: 0 }; lsSet(LOCKK, LOCK);
     closeSheet(); Haptic.success(); toast(cred ? `Listo: CRONOVA se abre con ${bioNombre()} o tu PIN.` : "Listo: CRONOVA se abre con tu PIN.", "ok", "guardar"); renderSettings(); }); };
   if ($("#bkBio")) $("#bkBio").onclick = async () => { try { cred = await bioRegistrar(); $("#bkBio").disabled = true; $("#bkBio").innerHTML = `${ico("check")}${bioNombre()} activado`; Haptic.success(); startPin(); }
