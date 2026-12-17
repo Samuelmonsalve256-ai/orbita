@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
 <title>CRONOVA</title>
 <meta name="description" content="CRONOVA · Agenda inteligente: citas, rutas por Colombia y asistente con IA.">
-<meta name="theme-color" content="#f1f2ee">
-<script>try{var p=JSON.parse(localStorage.getItem("cronova.prefs")||"{}"),a=p.apariencia||"auto",d=a==="oscuro"||(a==="auto"&&matchMedia("(prefers-color-scheme: dark)").matches);document.documentElement.dataset.theme=d?"dark":"light";if(d)document.querySelector('meta[name="theme-color"]').content="#0c0d0c";}catch(e){}</script>
+<meta name="theme-color" content="#f2f2f7">
+<script>try{var p=JSON.parse(localStorage.getItem("cronova.prefs")||"{}"),a=p.apariencia||"auto",d=a==="oscuro"||(a==="auto"&&matchMedia("(prefers-color-scheme: dark)").matches);document.documentElement.dataset.theme=d?"dark":"light";if(d)document.querySelector('meta[name="theme-color"]').content="#000000";}catch(e){}</script>
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -126,7 +126,7 @@
     <button type="button" class="pill" id="syncPill" data-estado="off" title="Toca para sincronizar"><span class="dot"></span><span id="syncTxt">Nube</span></button>
     <a class="hdr-btn ia-btn" href="#asistente" aria-label="Asistente IA" title="Asistente IA"><svg class="ico"><use href="#i-ia"/></svg></a>
     <button type="button" class="hdr-btn" id="temaBtn" aria-label="Cambiar a modo oscuro" title="Modo oscuro"><svg class="ico tema-i"><use href="#i-luna"/></svg></button>
-    <button class="btn primary" id="newBtnTop" type="button"><svg class="ico"><use href="#i-plus"/></svg>Nueva cita</button>
+    <button class="btn primary" id="newBtnTop" type="button" aria-label="Nueva cita"><svg class="ico"><use href="#i-plus"/></svg><span>Nueva cita</span></button>
   </div>
 </header>
 
@@ -166,11 +166,20 @@
     <!-- AGENDA -->
     <section class="view" id="v-agenda" hidden>
       <div class="page-title"><span class="tile"><svg class="ico"><use href="#i-agenda"/></svg></span><div><h1>Agenda</h1><div class="sub" id="agSub"></div></div>
-        <div class="r"><div class="seg seg-big" role="group" aria-label="Vista"><button type="button" id="vwMes" aria-pressed="true"><svg class="ico"><use href="#i-agenda"/></svg>Mes</button><button type="button" id="vwLista" aria-pressed="false"><svg class="ico"><use href="#i-lista"/></svg>Lista</button></div></div></div>
-      <div class="card month-hero" id="monthHero"></div>
-      <div class="cal-wrap" id="calWrap">
-        <div class="cal" id="cal"></div>
-        <div class="card day-panel" id="dayPanel"></div>
+        <div class="r"><div class="seg seg-big ag-seg" role="group" aria-label="Vista"><button type="button" id="vwSem" aria-pressed="true">Semana</button><button type="button" id="vwMes" aria-pressed="false">Mes</button><button type="button" id="vwLista" aria-pressed="false">Lista</button></div></div></div>
+      <div class="ag-week" id="weekWrap">
+        <div class="ag-main">
+          <div class="wk-bar" id="wkBar"></div>
+          <div class="wstrip" id="wstrip"></div>
+          <div class="flow-h" id="flowHead"></div>
+          <div class="flow" id="dayFlow"></div>
+        </div>
+        <aside class="card ag-side" id="agSide"></aside>
+      </div>
+      <div class="ag-month" id="monthWrap" hidden>
+        <div class="card month-hero" id="monthHero"></div>
+        <div class="card heat-card" id="cal"></div>
+        <div id="monthNext"></div>
       </div>
       <div id="listWrap" hidden>
         <div class="feed-tools"><div class="seg" id="feedFilters" role="group" aria-label="Filtrar por tipo"></div><div class="combo feed-search"><svg class="ico"><use href="#i-buscar"/></svg><input class="in" id="feedQ" placeholder="Buscar en tu agenda…" autocomplete="off" aria-label="Buscar en tu agenda"></div></div>
@@ -238,9 +247,9 @@
 
 <!-- ===================== BARRA INFERIOR (teléfono) ===================== -->
 <nav class="tabs" aria-label="Secciones">
-  <a href="#inicio" data-v="inicio"><svg class="ico"><use href="#i-inicio"/></svg>Inicio</a>
+  <a href="#inicio" data-v="inicio"><svg class="ico"><use href="#i-inicio"/></svg>Hoy</a>
   <a href="#agenda" data-v="agenda"><svg class="ico"><use href="#i-agenda"/></svg>Agenda</a>
-  <button type="button" class="fab" id="newBtnTab" aria-label="Nueva cita"><svg class="ico"><use href="#i-plus"/></svg></button>
+  <a href="#reportes" data-v="reportes"><svg class="ico"><use href="#i-barras"/></svg>Reportes</a>
   <a href="#mapa" data-v="mapa"><svg class="ico"><use href="#i-mapa"/></svg>Mapa</a>
   <a href="#ajustes" data-v="ajustes"><svg class="ico"><use href="#i-ajustes"/></svg>Ajustes</a>
 </nav>

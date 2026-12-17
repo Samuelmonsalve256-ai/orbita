@@ -106,7 +106,7 @@ function applyPrefs() {
   const tema = temaActual(), dark = tema === "dark";
   if (h.dataset.theme && h.dataset.theme !== tema) { h.classList.add("theme-fade"); setTimeout(() => h.classList.remove("theme-fade"), 450); }
   h.dataset.theme = tema;
-  const mt = document.querySelector('meta[name="theme-color"]'); if (mt) mt.content = dark ? "#0c0d0c" : "#f1f2ee";
+  const mt = document.querySelector('meta[name="theme-color"]'); if (mt) mt.content = dark ? "#000000" : "#f2f2f7";
   h.style.removeProperty("--acc"); h.style.removeProperty("--acc-2"); delete h.dataset.fuente;
   const tb = $("#temaBtn"); if (tb) { tb.querySelector("use").setAttribute("href", dark ? "#i-sol" : "#i-luna"); tb.title = dark ? "Modo claro" : "Modo oscuro"; tb.setAttribute("aria-label", dark ? "Cambiar a modo claro" : "Cambiar a modo oscuro"); }
   h.dataset.texto = PREFS.texto; h.dataset.anim = PREFS.anim;
@@ -518,7 +518,7 @@ const Motion = {
   indicator() {
     const tabs = $(".tabs"), a = tabs && tabs.querySelector('[aria-current="page"]');
     if (tabs) { let ind = tabs.querySelector(".tab-ind"); if (!ind) { ind = document.createElement("i"); ind.className = "tab-ind"; tabs.append(ind); }
-      if (a && a.offsetWidth) { ind.style.opacity = 1; ind.style.transform = `translateX(${a.offsetLeft + a.offsetWidth / 2 - 14}px)`; } else ind.style.opacity = 0; }
+      if (a && a.offsetWidth) { ind.style.opacity = 1; ind.style.width = a.offsetWidth + "px"; ind.style.transform = `translateX(${a.offsetLeft}px)`; } else ind.style.opacity = 0; }
     const nav = $(".nav"), n = nav && nav.querySelector('a[aria-current="page"]');
     if (nav) { let ind = nav.querySelector(".nav-ind"); if (!ind) { ind = document.createElement("i"); ind.className = "nav-ind"; nav.append(ind); }
       if (n && n.offsetHeight) { ind.style.opacity = 1; ind.style.transform = `translateY(${n.offsetTop}px)`; ind.style.height = n.offsetHeight + "px"; } else ind.style.opacity = 0; }
@@ -526,7 +526,7 @@ const Motion = {
   // Cambio de contenido en el mismo lugar (mes, día, lista)
   swap(el, cls) { if (!el || reduceMotion()) return; el.classList.remove("sw-l", "sw-r", "sw-up"); void el.offsetWidth; el.classList.add(cls || "sw-up"); }
 };
-let calDir = 0, lastPanelDay = null;
+let calDir = 0;
 window.addEventListener("resize", () => Motion.indicator());
 
 /* Hojas que se cierran arrastrando hacia abajo (celular) */
@@ -549,19 +549,7 @@ function sheetDrag(sh, ov) {
   });
 }
 
-/* Deslizar el dedo para cambiar de mes */
 let swiped = false;
-function calSwipe() {
-  const cal = $("#cal"); if (!cal || cal.dataset.sw) return; cal.dataset.sw = 1;
-  let x0 = null, y0 = 0;
-  cal.addEventListener("touchstart", e => { x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; }, { passive: true });
-  cal.addEventListener("touchend", e => {
-    if (x0 == null) return; const dx = e.changedTouches[0].clientX - x0, dy = e.changedTouches[0].clientY - y0; x0 = null;
-    if (Math.abs(dx) < 50 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
-    const btn = dx < 0 ? $("#calNext") : $("#calPrev"); if (!btn || btn.disabled) return;
-    swiped = true; setTimeout(() => swiped = false, 350); Haptic.tap(); btn.click();
-  });
-}
 
 /* Encabezado: sombra suave al hacer scroll */
 let hdrRaf = 0;
@@ -595,7 +583,6 @@ function tickClock() {
 }
 setInterval(tickClock, 1000);
 $("#newBtnTop").addEventListener("click", () => openEventSheet());
-$("#newBtnTab").addEventListener("click", () => openEventSheet());
 
 /* ───────────────────────── Selectores ───────────────────────── */
 const sorted = () => [...S.events].sort((a, b) => evStart(a) - evStart(b));
@@ -782,7 +769,7 @@ function renderInicio() {
     : `Te ${restantes.length === 1 ? "queda" : "quedan"} <b>${restantes.length}</b> ${restantes.length === 1 ? "compromiso" : "compromisos"} hoy. El próximo: <b>${esc(restantes[0].title)}</b>${restantes[0].time ? " a las " + fmtTime(restantes[0].time) : "."}`;
   const ms = monthStats(y, mo); const closed = ms.ok + ms.no;
   const vb = vibeDia(now, tdy, restantes);
-  $("#hero").innerHTML = `<div class="hero-l"><span class="hero-tag" style="--c:${vb.c}">${ico(vb.i)}${esc(vb.tag)}</span><h1>${esc(vb.t)}</h1><p>${frase}</p></div>
+  $("#hero").innerHTML = `<div class="hero-l"><span class="hero-tag" style="--c:${vb.c}">${ico(vb.i)}${esc(vb.tag)}</span><h1>Hoy</h1><p><b class="vibe">${esc(vb.t)}.</b> ${frase}</p></div>
     ${mesCard(now, ms)}`;
   // Cierre del día (desde las 7 p. m.)
   const ci = cierreDia(now, tdy);
@@ -885,8 +872,8 @@ document.addEventListener("click", ev => {
   else if (t.dataset.undo) markPending(t.dataset.undo);
   else if (t.dataset.edit) { const e = S.events.find(x => x.id === t.dataset.edit); if (e) openEventSheet(e); }
   else if (t.dataset.del) confirmDelete(t.dataset.del);
-  else if (t.dataset.day) { if (ev.target.closest(".add-mini")) return; selDay = t.dataset.day; renderAgenda(); Sfx.play("toque"); if (matchMedia("(max-width:1100px)").matches) $("#dayPanel").scrollIntoView({ behavior: reduceMotion() ? "auto" : "smooth", block: "start" }); }
-  else if (t.dataset.goday) { selDay = t.dataset.goday; calM = monthStart(parseYmd(selDay)); agView = "mes"; location.hash = "#agenda"; }
+  else if (t.dataset.day) { const desdeMes = agView === "mes"; selDay = t.dataset.day; calM = monthStart(parseYmd(selDay)); agView = "semana"; renderAgenda(); Sfx.play("toque"); Haptic.tap(); if (desdeMes) { Motion.swap($("#weekWrap"), "sw-up"); window.scrollTo({ top: 0, behavior: reduceMotion() ? "auto" : "smooth" }); } }
+  else if (t.dataset.goday) { selDay = t.dataset.goday; calM = monthStart(parseYmd(selDay)); agView = "semana"; location.hash = "#agenda"; }
   else if (t.hasAttribute("data-new")) openEventSheet(null, t.dataset.newdate ? { date: t.dataset.newdate } : null);
   else if (t.dataset.sec) { ev.preventDefault(); const el = document.getElementById(t.dataset.sec); if (el) el.scrollIntoView({ behavior: reduceMotion() ? "auto" : "smooth", block: "start" }); }
 });
@@ -905,93 +892,128 @@ function confirmDelete(id) {
 const TICO = { cita: "cita", compromiso: "maletin", viaje: "avion", llamada: "llamada", personal: "corazon" };
 const tColor = t => `var(--t-${TYPES[t] ? t : "cita"})`;
 const tIco = t => `<span class="t-ico" style="--c:${tColor(t)}">${ico(TICO[t] || "cita")}</span>`;
-let calM = minMonth(), selDay = TODAY(), agView = "mes", feedType = "todos", feedQ = "";
+let calM = minMonth(), selDay = TODAY(), agView = "semana", feedType = "todos", feedQ = "";
 function relLong(ds) { const r = relDay(ds); if (r) return r; const dl = Math.round((parseYmd(ds) - parseYmd(TODAY())) / 864e5); return dl > 0 ? "En " + dl + " días" : "Hace " + (-dl) + " días"; }
-function renderAgenda() {
-  if (calM < minMonth()) calM = minMonth(); if (calM > maxMonth()) calM = maxMonth();
-  $("#agSub").textContent = "Desde hoy hasta el 31 de diciembre de " + (NOW().getFullYear() + 1) + ".";
-  $("#vwMes").setAttribute("aria-pressed", agView === "mes"); $("#vwLista").setAttribute("aria-pressed", agView === "lista");
-  $("#calWrap").hidden = agView !== "mes"; $("#monthHero").hidden = agView !== "mes"; $("#listWrap").hidden = agView !== "lista";
-  if (agView === "lista") return renderFeed();
-  // Encabezado del mes con resumen
-  const y = calM.getFullYear(), m = calM.getMonth(), t = TODAY();
+/* ── Agenda: la semana como recorrido (B) y el mes como mapa de calor (C) ── */
+const weekOf = ds => { const d = parseYmd(ds); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return d; };
+const lastDayAllowed = () => ymd(new Date(maxMonth().getFullYear(), maxMonth().getMonth() + 1, 0));
+function navSwipe(el, prev, next) {
+  if (!el || el.dataset.sw) return; el.dataset.sw = 1; let x0 = null, y0 = 0;
+  el.addEventListener("touchstart", e => { x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; }, { passive: true });
+  el.addEventListener("touchend", e => {
+    if (x0 == null) return; const dx = e.changedTouches[0].clientX - x0, dy = e.changedTouches[0].clientY - y0; x0 = null;
+    if (Math.abs(dx) < 50 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+    const btn = $(dx < 0 ? next : prev); if (!btn || btn.disabled) return;
+    swiped = true; setTimeout(() => swiped = false, 350); Haptic.tap(); btn.click();
+  });
+}
+function monthInfo(y, m) {
   const mEv = sorted().filter(e => { const d = parseYmd(e.date); return d.getFullYear() === y && d.getMonth() === m; });
   const dim = new Date(y, m + 1, 0).getDate();
   const firstDay = (y === NOW().getFullYear() && m === NOW().getMonth()) ? NOW().getDate() : 1;
   let free = 0; for (let d = firstDay; d <= dim; d++) { const ds = y + "-" + pad(m + 1) + "-" + pad(d); if (!mEv.some(e => e.date === ds)) free++; }
   const away = new Set(mEv.filter(e => { const l = evLoc(e); return l && !sameLoc(l, homeLoc()); }).map(e => e.date)).size;
   const fMes = PREFS.festivos === false ? 0 : Object.keys(festivosDe(y)).filter(k => +k.slice(5, 7) === m + 1).length;
-  const nOk = mEv.filter(e => e.done).length, nMal = mEv.filter(e => stOf(e) === "no" || stOf(e) === "pend").length, nFut = mEv.filter(e => stOf(e) === "fut").length;
+  return { mEv, dim, free, away, fMes, ok: mEv.filter(e => e.done).length, mal: mEv.filter(e => stOf(e) === "no" || stOf(e) === "pend").length, fut: mEv.filter(e => stOf(e) === "fut").length };
+}
+/* Mapa de calor del mes: más lima = día más lleno */
+function heatGrid(y, m, mini) {
+  const t = TODAY(), dim = new Date(y, m + 1, 0).getDate(), off = (new Date(y, m, 1).getDay() + 6) % 7;
+  let h = DOWS.map(d => `<span class="hw">${d[0].toUpperCase()}</span>`).join("") + "<i></i>".repeat(off);
+  for (let d = 1; d <= dim; d++) {
+    const ds = y + "-" + pad(m + 1) + "-" + pad(d), evs = onDay(ds), n = evs.length, fe = festivo(ds), past = isPastDay(ds);
+    const lv = n >= 3 ? 3 : n, alerta = evs.some(e => stOf(e) === "pend" || stOf(e) === "no");
+    h += `<button type="button" class="hday l${lv} ${past ? "past" : ""} ${ds === t ? "today" : ""} ${ds === selDay ? "sel" : ""} ${fe ? "fest" : ""} ${alerta ? "alerta" : ""}" data-day="${ds}" aria-label="${esc(cap1(fmtDay(parseYmd(ds))))}${fe ? ", festivo: " + esc(fe.n) : ""}, ${n} ${n === 1 ? "cita" : "citas"}">${d}${!mini && n ? `<small>${n}</small>` : ""}</button>`;
+  }
+  return `<div class="heat ${mini ? "mini" : ""}">${h}</div><div class="heat-leg">Menos<i class="l0"></i><i class="l1"></i><i class="l2"></i><i class="l3"></i>Más</div>`;
+}
+function renderAgenda() {
+  if (calM < minMonth()) calM = minMonth(); if (calM > maxMonth()) calM = maxMonth();
+  $("#agSub").textContent = agView === "semana" ? "Tu semana, día por día." : agView === "mes" ? "Toca un día para verlo." : "Todo lo que viene, en orden.";
+  [["vwSem", "semana"], ["vwMes", "mes"], ["vwLista", "lista"]].forEach(([id, v]) => $("#" + id).setAttribute("aria-pressed", agView === v));
+  $("#weekWrap").hidden = agView !== "semana"; $("#monthWrap").hidden = agView !== "mes"; $("#listWrap").hidden = agView !== "lista";
+  if (agView === "lista") return renderFeed();
+  if (agView === "mes") return renderMes();
+  renderSemana();
+}
+function renderSemana() {
+  const t = TODAY(); if (selDay > lastDayAllowed()) selDay = lastDayAllowed();
+  const mon = weekOf(selDay), minW = weekOf(t), sun = new Date(mon); sun.setDate(mon.getDate() + 6);
+  const [wl, range] = weekLabel(mon), esta = ymd(mon) === ymd(minW);
+  $("#wkBar").innerHTML = `<button class="arw" id="wkPrev" aria-label="Semana anterior" ${mon <= minW ? "disabled" : ""}>${ico("izq")}</button>
+    <div class="wk-t"><b>${esc(wl)}</b><span>${esc(range)}</span></div>
+    <button class="arw" id="wkNext" aria-label="Semana siguiente" ${ymd(sun) >= lastDayAllowed() ? "disabled" : ""}>${ico("der")}</button>
+    ${esta ? "" : `<button class="btn sm" id="wkHoy">Hoy</button>`}`;
+  const go = dd => { const d = parseYmd(selDay); d.setDate(d.getDate() + dd); let ds = ymd(d); if (ds < ymd(minW)) ds = t; selDay = ds; calM = monthStart(parseYmd(ds)); calDir = Math.sign(dd); renderAgenda(); };
+  $("#wkPrev").onclick = () => go(-7); $("#wkNext").onclick = () => go(7);
+  if ($("#wkHoy")) $("#wkHoy").onclick = () => { calDir = -1; selDay = t; calM = minMonth(); renderAgenda(); };
+  let strip = "";
+  for (let i = 0; i < 7; i++) {
+    const d = new Date(mon); d.setDate(mon.getDate() + i); const ds = ymd(d), evs = onDay(ds), fe = festivo(ds);
+    strip += `<button type="button" class="wd ${ds === selDay ? "on" : ""} ${ds === t ? "today" : ""} ${isPastDay(ds) ? "past" : ""} ${fe ? "fest" : ""}" data-day="${ds}" aria-pressed="${ds === selDay}" aria-label="${esc(cap1(fmtDay(d)))}, ${evs.length} ${evs.length === 1 ? "cita" : "citas"}">
+      <small>${DOWS[i]}</small><b>${d.getDate()}</b><span class="dots">${evs.slice(0, 3).map(e => `<i style="--c:${dotColor(e)}"></i>`).join("")}${evs.length > 3 ? "<em>+</em>" : ""}</span></button>`;
+  }
+  $("#wstrip").innerHTML = strip; navSwipe($("#wstrip"), "#wkPrev", "#wkNext");
+  if (calDir) { Motion.swap($("#wstrip"), calDir > 0 ? "sw-l" : "sw-r"); calDir = 0; }
+  // El día elegido como recorrido
+  const sd = parseYmd(selDay), past = isPastDay(selDay), list = onDay(selDay), fe = festivo(selDay);
+  const nOk = list.filter(e => e.done).length;
+  $("#flowHead").innerHTML = `<div class="fh-t"><b>${esc(cap1(sd.toLocaleDateString("es-CO", { weekday: "long" })))} ${sd.getDate()}</b>
+      <span>${esc(relLong(selDay))}${list.length ? ` · ${list.length} ${list.length === 1 ? "cita" : "citas"}${nOk ? ` · ${nOk} ${nOk === 1 ? "cumplida" : "cumplidas"}` : ""}` : ""}</span></div>
+    ${past ? "" : `<button class="btn sm primary" data-new data-newdate="${selDay}">${ico("plus")}Agregar</button>`}`;
+  const now = NOW(), nx = sorted().find(e => !e.done && !e.missed && evEnd(e) >= now);
+  const timed = list.filter(e => e.time), untimed = list.filter(e => !e.time);
+  let h = fe ? `<div class="fest-band">${ico("bandera")}<div><b>Festivo</b><span>${esc(fe.n)}</span></div></div>` : "";
+  if (!list.length) h += `<div class="free">${illus(past ? "reloj" : "sol")}<b>${past ? "Este día ya pasó" : "Día libre"}</b><span>${past ? "No tuviste citas este día." : "No tienes nada agendado. Toca Agregar para planear algo."}</span></div>`;
+  untimed.forEach(e => h += flowItem(e, nx));
+  const esHoy = selDay === t; let puesto = !esHoy, prevEnd = null;
+  timed.forEach(e => {
+    if (!puesto && evStart(e) > now) { h += ahoraMarca(now); puesto = true; }
+    else if (prevEnd) { const g = Math.round((evStart(e) - prevEnd) / 6e4); if (g >= 60) h += `<div class="gap-free">${ico("sol")}Libre ${fmtDur(g)}</div>`; }
+    h += flowItem(e, nx); prevEnd = prevEnd && prevEnd > evEnd(e) ? prevEnd : evEnd(e);
+  });
+  if (!puesto && timed.length) h += ahoraMarca(now);
+  $("#dayFlow").innerHTML = h;
+  if (lastFlowDay && lastFlowDay !== selDay) Motion.swap($("#dayFlow"), "sw-up"); lastFlowDay = selDay;
+  // Al lado (computador): el mes como mapa de calor
+  const sy = sd.getFullYear(), sm = sd.getMonth(), mi = monthInfo(sy, sm);
+  $("#agSide").innerHTML = `<div class="as-h"><b>${cap1(MONTHS[sm])} <span>${sy}</span></b><button class="btn sm ghost" id="asMes">Ver mes${ico("der")}</button></div>
+    ${heatGrid(sy, sm, true)}
+    <div class="as-k"><span><b>${mi.mEv.length}</b> citas</span><span><b>${mi.ok}</b> cumplidas</span><span><b>${mi.free}</b> días libres</span></div>`;
+  $("#asMes").onclick = () => { calM = monthStart(sd); agView = "mes"; renderAgenda(); Motion.swap($("#monthWrap"), "sw-up"); };
+}
+let lastFlowDay = null;
+const ahoraMarca = n => `<div class="now-mark"><i></i><b>Ahora · ${fmtTime(pad(n.getHours()) + ":" + pad(n.getMinutes()))}</b></div>`;
+function flowItem(e, nx) {
+  const L = evLoc(e), st = stOf(e), isNx = nx && nx.id === e.id;
+  const soon = isNx && e.date === TODAY() && e.time ? Math.round((evStart(e) - NOW()) / 6e4) : null;
+  return `<div class="fi st-${st} ${isNx ? "nx" : ""}" style="--c:${dotColor(e)}"><div class="fi-tm">${e.time ? horaBloque(e.time) : "Todo<small class='ap'>el día</small>"}</div><span class="fi-nd"></span>
+    <div class="fi-c"><div class="fi-t" data-open="${esc(e.id)}"><b>${esc(e.title)}</b><span>${esc(TYPES[e.type] || "Cita")}${L ? " · " + esc(locLabel(L)) : ""}${e.time ? " · " + fmtDur(Number(e.duration) || 60) : ""}</span>
+      ${ST_LABEL[st] && st !== "ok" ? stBadge(e) : soon != null && soon > 0 && soon < 240 ? `<span class="fi-tag">${ico("reloj")}En ${fmtDur(soon)}</span>` : isNx ? `<span class="fi-tag">${ico("estrella")}Lo próximo</span>` : ""}</div>
+    ${st === "ok" ? `<button class="chk on" data-undo="${esc(e.id)}" aria-label="Cumplida · toca para deshacer">${ico("check")}</button>`
+      : st === "no" ? `<button class="chk no" data-undo="${esc(e.id)}" aria-label="No asististe · toca para deshacer">${ico("x")}</button>`
+      : `<button class="chk" data-done="${esc(e.id)}" aria-label="Marcar cumplida"></button>`}</div></div>`;
+}
+function renderMes() {
+  const y = calM.getFullYear(), m = calM.getMonth(), t = TODAY(), mi = monthInfo(y, m);
   const esHoyMes = y === NOW().getFullYear() && m === NOW().getMonth();
-  $("#monthHero").innerHTML = `<div class="mh-head">
-      <div class="mh-nav"><button class="icon-btn" id="calPrev" aria-label="Mes anterior" ${calM <= minMonth() ? "disabled" : ""}>${ico("izq")}</button>
-        <div class="mh-name"><b>${MONTHS[m]}</b><span>${y}${esHoyMes ? " · este mes" : ""}</span></div>
-        <button class="icon-btn" id="calNext" aria-label="Mes siguiente" ${calM >= maxMonth() ? "disabled" : ""}>${ico("der")}</button></div>
-      <div class="mh-acts">${esHoyMes ? "" : `<button class="btn sm" id="calToday">${ico("agenda")}Hoy</button>`}<button class="btn sm primary" data-new ${isPastDay(selDay) ? "" : `data-newdate="${selDay}"`}>${ico("plus")}Agendar</button></div></div>
-    <div class="mh-line">
-      <span class="acc"><b>${mEv.length}</b> ${mEv.length === 1 ? "compromiso" : "compromisos"}${nFut ? ` <em>· ${nFut} por venir</em>` : ""}</span>
-      <span class="ok"><b>${nOk}</b> ${nOk === 1 ? "cumplido" : "cumplidos"}</span>
-      ${nMal ? `<span class="bad"><b>${nMal}</b> sin asistir o confirmar</span>` : ""}
-      ${away ? `<span><b>${away}</b> ${away === 1 ? "día fuera de casa" : "días fuera de casa"}</span>` : ""}
-      <span><b>${free}</b> ${free === 1 ? "día libre" : "días libres"}</span>
-      ${fMes ? `<span class="fest"><b>${fMes}</b> ${fMes === 1 ? "festivo" : "festivos"}</span>` : ""}
-    </div>`;
+  $("#monthHero").innerHTML = `<div class="mh-head"><button class="arw" id="calPrev" aria-label="Mes anterior" ${calM <= minMonth() ? "disabled" : ""}>${ico("izq")}</button>
+      <div class="mh-name"><b>${cap1(MONTHS[m])}</b><span>${y}${esHoyMes ? " · este mes" : ""}</span></div>
+      <button class="arw" id="calNext" aria-label="Mes siguiente" ${calM >= maxMonth() ? "disabled" : ""}>${ico("der")}</button>
+      ${esHoyMes ? "" : `<button class="btn sm" id="calToday">Hoy</button>`}</div>
+    <div class="mh-tiles"><div><b>${mi.mEv.length}</b><span>${mi.mEv.length === 1 ? "cita" : "citas"}</span></div><div class="ok"><b>${mi.ok}</b><span>${mi.ok === 1 ? "cumplida" : "cumplidas"}</span></div><div><b>${mi.free}</b><span>${mi.free === 1 ? "día libre" : "días libres"}</span></div></div>
+    ${mi.fut || mi.mal || mi.away || mi.fMes ? `<div class="mh-line">${mi.fut ? `<span><b>${mi.fut}</b> por venir</span>` : ""}${mi.mal ? `<span class="bad"><b>${mi.mal}</b> sin asistir o confirmar</span>` : ""}${mi.away ? `<span><b>${mi.away}</b> ${mi.away === 1 ? "día fuera de casa" : "días fuera de casa"}</span>` : ""}${mi.fMes ? `<span class="fest"><b>${mi.fMes}</b> ${mi.fMes === 1 ? "festivo" : "festivos"}</span>` : ""}</div>` : ""}`;
   $("#calPrev").onclick = () => { calM = new Date(y, m - 1, 1); calDir = -1; renderAgenda(); };
   $("#calNext").onclick = () => { calM = new Date(y, m + 1, 1); calDir = 1; renderAgenda(); };
-  if ($("#calToday")) $("#calToday").onclick = () => { calDir = calM > minMonth() ? -1 : 1; calM = minMonth(); selDay = TODAY(); renderAgenda(); };
-  // Cuadrícula
-  const first = new Date(calM), offset = (first.getDay() + 6) % 7, start = new Date(first); start.setDate(1 - offset);
-  const maxDay = Math.max(1, ...Array.from({ length: dim }, (_, i) => onDay(y + "-" + pad(m + 1) + "-" + pad(i + 1)).length));
-  let html = DOWS.map((d, i) => `<div class="dow ${i > 4 ? "we" : ""}">${d}</div>`).join("");
-  for (let i = 0; i < 42; i++) {
-    const d = new Date(start); d.setDate(start.getDate() + i);
-    if (i >= 35 && d.getMonth() !== m) break;
-    const ds = ymd(d), out = d.getMonth() !== m, evs = onDay(ds), past = isPastDay(ds), we = i % 7 > 4, fe = out ? null : festivo(ds);
-    html += `<div class="day ${out ? "out" : ""} ${ds === t ? "today" : ""} ${ds === selDay ? "sel" : ""} ${past ? "past" : ""} ${we ? "we" : ""} ${fe ? "fest" : ""}" ${out ? 'aria-hidden="true"' : `data-day="${ds}" role="button" tabindex="0"`} aria-label="${esc(fmtDay(d))}${fe ? ", festivo: " + esc(fe.n) : ""}${past ? " (ya pasó)" : ""}, ${evs.length} eventos">
-      <span class="n"><b>${d.getDate()}</b>${ds === t ? "<small>Hoy</small>" : evs.some(e => stOf(e) === "pend" || stOf(e) === "no") ? '<em class="alert-dot" title="Cita sin confirmar o no asistida"></em>' : ""}</span>
-      ${fe ? `<span class="fest-l" title="${esc(fe.n)}">${esc(fe.corto)}</span>` : ""}
-      ${(() => { const act = evs.filter(e => !e.done), oks = evs.length - act.length, cap = fe ? 2 : 3;
-        return act.slice(0, cap).map(e => `<span class="ev st-${stOf(e)}" style="--c:${dotColor(e)};color:${dotColor(e)}">${esc((e.time ? horaCorta(e.time) + " " : "") + e.title)}</span>`).join("")
-          + (act.length > cap ? `<span class="more">+${act.length - cap} más</span>` : "")
-          + (oks ? `<span class="ev-ok" title="${oks} ${oks === 1 ? "cumplida" : "cumplidas"}">${ico("check")}${oks}</span>` : ""); })()}
-      ${!past && !out ? `<button type="button" class="add-mini" data-new data-newdate="${ds}" aria-label="Agendar el ${esc(fmtDay(d))}">${ico("plus")}</button>` : ""}
-      ${evs.length && !past ? `<span class="load"><i style="width:${Math.round(evs.length / maxDay * 100)}%"></i></span>` : ""}</div>`;
-  }
-  $("#cal").innerHTML = html; calSwipe();
+  if ($("#calToday")) $("#calToday").onclick = () => { calDir = -1; calM = minMonth(); selDay = t; renderAgenda(); };
+  $("#cal").innerHTML = heatGrid(y, m, false); navSwipe($("#cal"), "#calPrev", "#calNext");
   if (calDir) { Motion.swap($("#cal"), calDir > 0 ? "sw-l" : "sw-r"); Motion.swap($(".mh-name"), calDir > 0 ? "sw-l" : "sw-r"); calDir = 0; }
-  renderDayPanel();
+  const desde = esHoyMes ? NOW() : new Date(y, m, 1);
+  const vienen = mi.mEv.filter(e => !e.done && !e.missed && evEnd(e) >= desde).slice(0, 4);
+  $("#monthNext").innerHTML = `<div class="h2">Lo que viene<span>${cap1(MONTHS[m])}</span></div>` + (vienen.length
+    ? `<div class="tickets">${vienen.map(e => { const L = evLoc(e), d = evStart(e); return `<button type="button" class="tk" data-open="${esc(e.id)}" style="--c:${tColor(e.type)}"><small>${esc((relDay(e.date) || cap1(fmtShort(d))).toUpperCase())}${e.time ? " · " + fmtTime(e.time) : ""}</small><b>${esc(e.title)}</b><span>${esc(TYPES[e.type] || "Cita")}${L ? " · " + esc(locLabel(L)) : ""}</span></button>`; }).join("")}</div>`
+    : `<div class="card free">${illus("sol")}<b>Nada por venir este mes</b><span>Toca un día para planear algo.</span></div>`);
 }
-function renderDayPanel() {
-  const sd = parseYmd(selDay), past = isPastDay(selDay), list = onDay(selDay);
-  const timed = list.filter(e => e.time), untimed = list.filter(e => !e.time);
-  const fe = festivo(selDay);
-  let html = `<div class="dp-head"><div class="dp-date ${past ? "past" : ""} ${fe ? "fest" : ""}"><b>${sd.getDate()}</b><span>${esc(MONTHS[sd.getMonth()].slice(0, 3))}</span></div>
-    <div style="min-width:0;flex:1"><div class="t">${esc(cap1(sd.toLocaleDateString("es-CO", { weekday: "long" })))}</div><div class="s">${esc(relLong(selDay))}${list.length ? " · " + list.length + (list.length === 1 ? " evento" : " eventos") : ""}</div></div>
-    ${past ? "" : `<button class="btn sm primary" data-new data-newdate="${selDay}">${ico("plus")}Agregar</button>`}</div>`;
-  if (fe) html += `<div class="fest-band">${ico("bandera")}<div><b>Festivo</b><span>${esc(fe.n)}</span></div></div>`;
-  if (!list.length) {
-    html += `<div class="free">${illus(past ? "reloj" : "sol")}<b>${past ? "Este día ya pasó" : "Día libre"}</b><span>${past ? "No se puede agendar en días pasados." : "No tienes nada agendado. Toca Agregar o el + de cualquier día."}</span></div>`;
-  } else {
-    if (untimed.length) html += `<div class="allday">${untimed.map(e => evBlockStatic(e)).join("")}</div>`;
-    if (timed.length) {
-      const startH = Math.max(0, Math.min(7, ...timed.map(e => evStart(e).getHours())) );
-      const endH = Math.min(24, Math.max(19, ...timed.map(e => Math.ceil((evEnd(e).getHours() * 60 + evEnd(e).getMinutes()) / 60))));
-      const PX = 52; const hgt = (endH - startH) * PX;
-      let rail = "";
-      for (let h = startH; h <= endH; h++) { const top = (h - startH) * PX; rail += `<div class="hl" style="top:${top}px"></div><div class="hr" style="top:${top}px">${hCorta(h)}</div>`; }
-      if (selDay === TODAY()) { const n = NOW(); const mm = (n.getHours() - startH) * 60 + n.getMinutes(); if (mm >= 0 && mm <= (endH - startH) * 60) rail += `<div class="now" style="top:${mm / 60 * PX}px" aria-label="Ahora"></div>`; }
-      // columnas si se cruzan
-      const cols = []; timed.forEach(e => { let c = 0; while (cols[c] && cols[c].some(x => evStart(x) < evEnd(e) && evEnd(x) > evStart(e))) c++; (cols[c] = cols[c] || []).push(e); e.__c = c; });
-      const nc = Math.max(1, cols.length);
-      timed.forEach(e => { const s = evStart(e); const top = ((s.getHours() - startH) * 60 + s.getMinutes()) / 60 * PX; const h = Math.max(40, (Number(e.duration) || 60) / 60 * PX - 4); const L = evLoc(e);
-        rail += `<button type="button" class="blk st-${stOf(e)}" data-open="${esc(e.id)}" style="--c:${dotColor(e)};top:${top + 2}px;height:${h}px;left:calc(8px + ${e.__c * (100 / nc)}%);width:calc(${100 / nc}% - 14px)">${tIco(e.type)}<div style="min-width:0"><div class="bt">${esc(e.title)}</div><div class="bs">${ST_LABEL[stOf(e)] ? ST_LABEL[stOf(e)] + " · " : ""}${fmtTime(e.time)}${L ? " · " + esc(L.name) : ""}</div></div></button>`; });
-      html += `<div class="rail" style="height:${hgt}px">${rail}</div>`;
-    }
-  }
-  $("#dayPanel").innerHTML = html;
-  if (lastPanelDay && lastPanelDay !== selDay) Motion.swap($("#dayPanel"), "sw-up"); lastPanelDay = selDay;
-}
-function evBlockStatic(e) { const L = evLoc(e); return `<button type="button" class="blk st-${stOf(e)}" data-open="${esc(e.id)}" style="--c:${dotColor(e)};position:relative;left:0">${tIco(e.type)}<div style="min-width:0"><div class="bt">${esc(e.title)}</div><div class="bs">Todo el día${L ? " · " + esc(L.name) : ""}</div></div></button>`; }
 function evCard(e) { return feedEvent(e); }
 /* Detalle de una cita (toque en cualquier cita) */
 function openEventDetail(e) {
@@ -1022,7 +1044,6 @@ function openEventDetail(e) {
   $("#dDel").onclick = () => { closeSheet(true); confirmDelete(e.id); };
 }
 document.addEventListener("click", ev => { const b = ev.target.closest("[data-open]"); if (!b) return; const e = S.events.find(x => x.id === b.dataset.open); if (e) openEventDetail(e); });
-document.addEventListener("keydown", ev => { if ((ev.key === "Enter" || ev.key === " ") && ev.target.matches && ev.target.matches(".day[data-day]")) { ev.preventDefault(); ev.target.click(); } });
 
 /* Lista tipo línea de tiempo */
 function feedEvent(e) {
@@ -1066,8 +1087,10 @@ function renderFeed() {
       return gap + `<div class="fday ${d.ds === t ? "is-today" : ""}"><div class="ftile ${d.ds === t ? "today" : ""} ${festivo(d.ds) ? "fest" : ""}"><b>${dt.getDate()}</b><span>${DOWS[(dt.getDay() + 6) % 7]}</span></div>
         <div class="fday-body"><div class="fday-h">${rel ? `<span class="rel">${rel}</span>·` : ""}<span>${esc(cap1(fmtDay(dt)))}</span>${fBadge(festivo(d.ds))}</div>${d.ds === t ? conAhora(d.evs) : d.evs.map(feedEvent).join("")}</div></div>`; }).join("")}</div>`; }).join("");
 }
-$("#vwMes").addEventListener("click", () => { if (agView === "mes") return; agView = "mes"; renderAgenda(); Motion.swap($("#calWrap"), "sw-r"); Motion.swap($("#monthHero"), "sw-r"); });
-$("#vwLista").addEventListener("click", () => { if (agView === "lista") return; agView = "lista"; renderAgenda(); Motion.swap($("#listWrap"), "sw-l"); });
+const setAgView = (v, cls) => { if (agView === v) return; agView = v; Sfx.play("toque"); renderAgenda(); Motion.swap($(v === "semana" ? "#weekWrap" : v === "mes" ? "#monthWrap" : "#listWrap"), cls); };
+$("#vwSem").addEventListener("click", () => setAgView("semana", "sw-r"));
+$("#vwMes").addEventListener("click", () => setAgView("mes", agView === "lista" ? "sw-r" : "sw-l"));
+$("#vwLista").addEventListener("click", () => setAgView("lista", "sw-l"));
 $("#feedQ").addEventListener("input", e => { feedQ = e.target.value; renderFeed(); });
 addClear($("#feedQ"));
 
@@ -1849,6 +1872,7 @@ const SETCATS = {
   sistema: ["Asistente y sistema", "info", ["s-ia", "s-sistema"]]
 };
 let setCat = null;
+const SETCOL = { perfil: "#5e5ce6", apariencia: "#0a84ff", sonido: "#ff2d55", seguridad: "#34c759", avisos: "#ff3b30", nube: "#32ade6", sistema: "#8e8e93" };
 const setDesk = matchMedia("(min-width:861px)");
 setDesk.addEventListener("change", () => { if (current === "ajustes") renderSettings(); });
 function setResumen(k) {
@@ -1864,7 +1888,7 @@ function setResumen(k) {
   }[k];
 }
 function renderSetNav(cat) {
-  $(".set-nav").innerHTML = Object.entries(SETCATS).map(([k, [t, ic]]) => `<a href="#ajustes/${k}" class="set-cat" aria-current="${cat === k ? "page" : "false"}"><span class="sc-i">${ico(ic)}</span><span class="sc-t"><b>${t}</b><small>${esc(setResumen(k))}</small></span>${ico("der")}</a>`).join("");
+  $(".set-nav").innerHTML = Object.entries(SETCATS).map(([k, [t, ic]]) => `<a href="#ajustes/${k}" class="set-cat" style="--sc:${SETCOL[k]}" aria-current="${cat === k ? "page" : "false"}"><span class="sc-i">${ico(ic)}</span><span class="sc-t"><b>${t}</b><small>${esc(setResumen(k))}</small></span>${ico("der")}</a>`).join("");
 }
 function aplicarSetCat() {
   const cat = setCat || (setDesk.matches ? "perfil" : null), wrap = $(".set-wrap");
