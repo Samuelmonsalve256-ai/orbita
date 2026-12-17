@@ -998,45 +998,102 @@ let repPer = "6m";
 const PER = { mes: ["Este mes", 1], "3m": ["3 meses", 3], "6m": ["6 meses", 6], año: ["Este año", 0] };
 function renderReportes() {
   $("#repPer").innerHTML = Object.entries(PER).map(([k, v]) => `<button type="button" data-per="${k}" aria-pressed="${repPer === k}">${v[0]}</button>`).join("");
-  $$("#repPer [data-per]").forEach(b => b.onclick = () => { repPer = b.dataset.per; Haptic.tap(); renderReportes(); });
+  $$("#repPer [data-per]").forEach(b => b.onclick = () => { repPer = b.dataset.per; Haptic.tap(); renderReportes(); Motion.enter($("#repBody")); });
   const n = NOW(); const nm = repPer === "año" ? n.getMonth() + 1 : PER[repPer][1];
   const meses = Array.from({ length: nm }, (_, i) => new Date(n.getFullYear(), n.getMonth() - (nm - 1 - i), 1));
   const desde = ymd(meses[0]), hasta = ymd(new Date(n.getFullYear(), n.getMonth() + 1, 0));
-  const evs = sorted().filter(e => e.date >= desde && e.date <= hasta && evStart(e) <= n);   // solo lo que ya pasó
-  const c = { ok: 0, no: 0, pend: 0 }; evs.forEach(e => { const s = stOf(e); if (c[s] != null) c[s]++; });
-  const cerradas = c.ok + c.no, pct = cerradas ? Math.round(c.ok / cerradas * 100) : null;
+  const pasadas = sorted().filter(e => evStart(e) <= n);                                 // solo lo que ya pasó
+  const evs = pasadas.filter(e => e.date >= desde && e.date <= hasta);
+  const cuenta = list => { const o = { ok: 0, no: 0, pend: 0 }; list.forEach(e => { const s = stOf(e); if (o[s] != null) o[s]++; }); o.t = o.ok + o.no + o.pend; o.c = o.ok + o.no; o.p = o.c ? Math.round(o.ok / o.c * 100) : null; return o; };
+  const c = cuenta(evs), pct = c.p;
+  // Periodo anterior de la misma longitud (para la tendencia)
+  const pIni = repPer === "año" ? new Date(n.getFullYear() - 1, 0, 1) : new Date(meses[0].getFullYear(), meses[0].getMonth() - nm, 1);
+  const pFin = repPer === "año" ? new Date(n.getFullYear() - 1, n.getMonth() + 1, 0) : new Date(meses[0].getFullYear(), meses[0].getMonth(), 0);
+  const prev = cuenta(pasadas.filter(e => e.date >= ymd(pIni) && e.date <= ymd(pFin)));
+  const delta = pct != null && prev.p != null ? pct - prev.p : null;
+  const antes = repPer === "año" ? "el año pasado" : repPer === "mes" ? "el mes pasado" : `los ${nm} meses anteriores`;
   // racha: cumplidas seguidas hasta hoy (las sin confirmar no la rompen)
-  let racha = 0; for (const e of [...sorted()].reverse()) { if (evStart(e) > n) continue; const s = stOf(e); if (s === "ok") racha++; else if (s === "no") break; }
+  let racha = 0; for (const e of [...pasadas].reverse()) { const s = stOf(e); if (s === "ok") racha++; else if (s === "no") break; }
   if (!evs.length) { $("#repBody").innerHTML = `<div class="free">${illus("barras")}<b>Aún no hay datos para este periodo</b><span>Cuando tus citas vayan pasando y las marques como cumplidas o no asistidas, aquí verás cómo te va.</span></div>`; return; }
-  const C = 2 * Math.PI * 42;
-  const kpi = `<div class="rep-kpis">
-    <div class="card rep-main"><svg class="rep-ring" viewBox="0 0 100 100" role="img" aria-label="Asistencia ${pct == null ? "sin datos" : pct + "%"}"><circle cx="50" cy="50" r="42" class="bg"/><circle cx="50" cy="50" r="42" class="fg" style="--c0:${C.toFixed(1)}" stroke-dasharray="${C.toFixed(1)}" stroke-dashoffset="${(C * (1 - (pct || 0) / 100)).toFixed(1)}"/></svg>
-      <div><div class="rep-big">${pct == null ? "—" : pct + "%"}</div><div class="rep-lbl">Asistencia</div><div class="rep-sub">${cerradas} ${cerradas === 1 ? "cita cerrada" : "citas cerradas"} en ${PER[repPer][0].toLowerCase()}</div></div></div>
-    <div class="card rep-k"><span class="k-ico" style="--kb:var(--ok-bg);--kc:var(--ok)">${ico("check")}</span><b style="color:var(--ok)">${c.ok}</b><span>Cumplidas</span></div>
-    <div class="card rep-k"><span class="k-ico" style="--kb:var(--bad-bg);--kc:var(--bad)">${ico("x")}</span><b style="color:var(--bad)">${c.no}</b><span>No asistidas</span></div>
-    <div class="card rep-k"><span class="k-ico" style="--kb:color-mix(in srgb,#ea580c 11%,var(--surface));--kc:#ea580c">${ico("llama")}</span><b>${racha}</b><span>${racha === 1 ? "Cumplida seguida" : "Cumplidas seguidas"}</span></div></div>`;
-  // Por mes (barras apiladas a escala)
-  const pm = meses.map(m => { const ev = evs.filter(e => { const d = parseYmd(e.date); return d.getFullYear() === m.getFullYear() && d.getMonth() === m.getMonth(); });
-    const o = { m, ok: 0, no: 0, pend: 0 }; ev.forEach(e => { const s = stOf(e); if (o[s] != null) o[s]++; }); o.t = o.ok + o.no + o.pend; return o; });
-  const max = Math.max(1, ...pm.map(x => x.t)); const W = 600, H = 230, top = 26, bot = 34, bw = Math.min(56, (W - 20) / pm.length * .55), step = (W - 20) / pm.length;
-  const y = v => top + (H - top - bot) * (1 - v / max);
-  let bars = ""; pm.forEach((x, i) => { const cx = 10 + step * i + step / 2; let acc = 0;
-    [["ok", "var(--ok)"], ["no", "var(--bad)"], ["pend", "var(--pend)"]].forEach(([k, col]) => { if (!x[k]) return; const y1 = y(acc + x[k]), y0 = y(acc); bars += `<rect style="--i:${i}" x="${(cx - bw / 2).toFixed(1)}" y="${y1.toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(2, y0 - y1).toFixed(1)}" rx="5" fill="${col}"><title>${cap1(MONTHS[x.m.getMonth()])}: ${x[k]} ${k === "ok" ? "cumplidas" : k === "no" ? "no asistidas" : "sin confirmar"}</title></rect>`; acc += x[k]; });
-    bars += `<text x="${cx.toFixed(1)}" y="${H - 10}" text-anchor="middle" class="ax">${MONTHS[x.m.getMonth()].slice(0, 3)}</text>${x.t ? `<text x="${cx.toFixed(1)}" y="${(y(x.t) - 6).toFixed(1)}" text-anchor="middle" class="vl">${x.t}</text>` : ""}`; });
-  const grid = [0, .5, 1].map(f => `<line x1="0" x2="${W}" y1="${y(max * f).toFixed(1)}" y2="${y(max * f).toFixed(1)}" class="gl"/>`).join("");
-  const chart = nm > 1 ? `<div class="card"><div class="card-h"><div class="sec-t">Mes a mes</div><div class="rep-leg"><span><i style="background:var(--ok)"></i>Cumplidas</span><span><i style="background:var(--bad)"></i>No asistidas</span><span><i style="background:var(--pend)"></i>Sin confirmar</span></div></div>
-    <div class="rep-chart"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Citas por mes">${grid}${bars}</svg></div></div>` : "";
-  // Por tipo
-  const tipos = Object.keys(TYPES).map(k => { const ev = evs.filter(e => (TYPES[e.type] ? e.type : "cita") === k); const ok = ev.filter(e => e.done).length, no = ev.filter(e => e.missed).length; return { k, t: ev.length, ok, no, p: ok + no ? Math.round(ok / (ok + no) * 100) : null }; }).filter(x => x.t);
-  const porTipo = `<div class="card"><div class="card-h"><div class="sec-t">Por tipo</div></div><div class="rep-rows">${tipos.map(x => `<div class="rep-row">${tIco(x.k)}<div class="rr-t"><b>${TYPES[x.k]}</b><span>${x.t} ${x.t === 1 ? "cita" : "citas"}${x.no ? ` · <em>${x.no} no ${x.no === 1 ? "asistida" : "asistidas"}</em>` : ""}</span></div><div class="rr-bar"><i style="width:${x.p || 0}%;--c:${x.p != null && x.p < 70 ? "var(--bad)" : "var(--ok)"}"></i></div><b class="rr-p">${x.p == null ? "—" : x.p + "%"}</b></div>`).join("")}</div></div>`;
-  // Lugares y días
+
+  // ── Columnas: meses del periodo, o semanas si es "Este mes"
+  let cols;
+  if (nm > 1) cols = meses.map(m => { const ev = evs.filter(e => { const d = parseYmd(e.date); return d.getFullYear() === m.getFullYear() && d.getMonth() === m.getMonth(); });
+    return { ...cuenta(ev), lbl: MONTHS[m.getMonth()].slice(0, 3), full: cap1(MONTHS[m.getMonth()]) + " " + m.getFullYear(), now: m.getMonth() === n.getMonth() && m.getFullYear() === n.getFullYear() }; });
+  else { const y = n.getFullYear(), mo = n.getMonth(), off = (new Date(y, mo, 1).getDay() + 6) % 7, dim = new Date(y, mo + 1, 0).getDate(), nw = Math.ceil((dim + off) / 7);
+    const hoyW = Math.floor((n.getDate() - 1 + off) / 7);
+    cols = Array.from({ length: nw }, (_, w) => { const a = Math.max(1, w * 7 - off + 1), b = Math.min(dim, w * 7 - off + 7);
+      const ev = evs.filter(e => { const d = parseYmd(e.date).getDate(); return d >= a && d <= b; });
+      return { ...cuenta(ev), lbl: "Sem " + (w + 1), full: `Semana ${w + 1} · ${a === b ? a : a + " al " + b} de ${MONTHS[mo]}`, now: w === hoyW, fut: w > hoyW }; }); }
+  const cmax = Math.max(1, ...cols.map(x => x.t)), escala = cmax <= 4 ? cmax : Math.ceil(cmax / 2) * 2;
+  const tono = p => p == null ? "" : p >= 80 ? "ok" : p >= 50 ? "mid" : "bad";
+  const colH = cols.map((x, i) => `<button type="button" class="rc-col ${x.now ? "now" : ""} ${x.fut ? "fut" : ""}" data-col="${i}" aria-label="${esc(x.full)}: ${x.t} ${x.t === 1 ? "cita" : "citas"}" style="--i:${i}">
+      <span class="rc-v">${x.t || ""}</span>
+      <span class="rc-bar" style="--h:${(x.t / escala * 100).toFixed(1)}%">${[["ok", x.ok], ["no", x.no], ["pe", x.pend]].filter(v => v[1]).map(([k, v]) => `<i class="${k}" style="flex:${v}"></i>`).join("")}</span>
+      <span class="rc-l">${x.lbl}</span><span class="rc-p ${tono(x.p)}">${x.p == null ? "·" : x.p + "%"}</span></button>`).join("");
+  const sel0 = Math.max(0, cols.findIndex(x => x.now));
+  const chart = `<div class="card rep-chart-card"><div class="card-h"><div><div class="sec-t">${nm > 1 ? "Mes a mes" : "Semana a semana"}</div><div class="rep-hint">Toca una barra para ver el detalle</div></div>
+      <div class="rep-leg"><span><i class="ok"></i>Cumplidas</span><span><i class="no"></i>No asistidas</span><span><i class="pe"></i>Sin confirmar</span></div></div>
+    <div class="rc" style="--n:${cols.length}"><div class="rc-grid"><span data-v="${escala}"></span><span data-v="${Math.round(escala / 2) === escala / 2 ? escala / 2 : ""}"></span><span data-v="0"></span></div><div class="rc-cols">${colH}</div></div>
+    <div class="rc-det" id="rcDet" aria-live="polite"></div></div>`;
+
+  // ── Días de la semana y franjas del día
+  const dias = [0, 0, 0, 0, 0, 0, 0]; evs.forEach(e => dias[(parseYmd(e.date).getDay() + 6) % 7]++); const dmax = Math.max(1, ...dias), dTop = dias.indexOf(Math.max(...dias));
+  const DIAS_L = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábados", "domingos"];
+  const fr = { m: 0, t: 0, n: 0 }; evs.forEach(e => { if (!e.time) return; const h = +e.time.slice(0, 2); fr[h < 12 ? "m" : h < 18 ? "t" : "n"]++; });
+  const frT = fr.m + fr.t + fr.n, frP = k => frT ? Math.round(fr[k] / frT * 100) : 0;
+  const FR = [["m", "Mañana", "sol", "antes de las 12"], ["t", "Tarde", "reloj", "12 a 6 p. m."], ["n", "Noche", "luna", "después de las 6"]];
+  const frTop = frT ? FR.reduce((a, b) => fr[b[0]] > fr[a[0]] ? b : a) : null;
+  const sem = `<div class="card"><div class="card-h"><div><div class="sec-t">Tu ritmo</div><div class="rep-hint">${dias[dTop] ? `Los <b>${DIAS_L[dTop]}</b> concentran el ${Math.round(dias[dTop] / evs.length * 100)}% de tus citas` : ""}</div></div></div>
+    <div class="rep-week">${dias.map((v, i) => `<div class="${i === dTop && v ? "top" : ""}"><b>${v}</b><span class="rw-bar"><i style="--i:${i};height:${Math.round(v / dmax * 100)}%"></i></span><small>${DOWS[i]}</small></div>`).join("")}</div>
+    ${frT ? `<div class="rep-franjas"><div class="rf-bar">${FR.map(([k]) => fr[k] ? `<i class="${k}" style="flex:${fr[k]}"></i>` : "").join("")}</div>
+      <div class="rf-leg">${FR.map(([k, l, ic, h]) => `<span class="${k} ${frTop && frTop[0] === k ? "top" : ""}">${ico(ic)}<b>${frP(k)}%</b><em>${l}</em><small>${h}</small></span>`).join("")}</div></div>` : ""}</div>`;
+
+  // ── Por tipo
+  const tipos = Object.keys(TYPES).map(k => { const ev = evs.filter(e => (TYPES[e.type] ? e.type : "cita") === k); return { k, ...cuenta(ev) }; }).filter(x => x.t).sort((a, b) => b.t - a.t);
+  const porTipo = `<div class="card"><div class="card-h"><div><div class="sec-t">Por tipo</div><div class="rep-hint">Qué tanto cumples en cada clase de compromiso</div></div></div><div class="rep-rows">${tipos.map(x => `<div class="rep-row">${tIco(x.k)}<div class="rr-t"><b>${TYPES[x.k]}</b><span>${x.t} ${x.t === 1 ? "cita" : "citas"}${x.no ? ` · <em>${x.no} no ${x.no === 1 ? "asistida" : "asistidas"}</em>` : ""}</span></div><div class="rr-bar"><i style="width:${x.p || 0}%" class="${tono(x.p)}"></i></div><b class="rr-p ${tono(x.p)}">${x.p == null ? "—" : x.p + "%"}</b></div>`).join("")}</div></div>`;
+
+  // ── Lugares
   const lugares = {}; evs.forEach(e => { const L = evLoc(e); if (L && !sameLoc(L, homeLoc())) lugares[L.name] = (lugares[L.name] || 0) + 1; });
   const top5 = Object.entries(lugares).sort((a, b) => b[1] - a[1]).slice(0, 5); const kmT = evs.reduce((s, e) => s + (Number(e.viajeKm) || 0) * 2, 0);
-  const lug = `<div class="card"><div class="card-h"><div class="sec-t">Fuera de casa</div><span class="meta">${Object.keys(lugares).length} ${Object.keys(lugares).length === 1 ? "municipio" : "municipios"}${kmT ? " · ~" + fmtKm(kmT) : ""}</span></div>
-    ${top5.length ? `<div class="rep-rows">${top5.map(([n2, v]) => `<div class="rep-row"><span class="t-ico" style="--c:var(--acc)">${ico("pin")}</span><div class="rr-t"><b>${esc(n2)}</b><span>${v} ${v === 1 ? "visita" : "visitas"}</span></div><div class="rr-bar"><i style="width:${Math.round(v / top5[0][1] * 100)}%;--c:var(--acc)"></i></div></div>`).join("")}</div>` : `<div class="dim" style="font-size:.88rem">Todas tus citas fueron en tu municipio.</div>`}</div>`;
-  const dias = [0, 0, 0, 0, 0, 0, 0]; evs.forEach(e => dias[(parseYmd(e.date).getDay() + 6) % 7]++); const dmax = Math.max(1, ...dias);
-  const sem = `<div class="card"><div class="card-h"><div class="sec-t">Tus días más ocupados</div></div><div class="rep-week">${dias.map((v, i) => `<div><span class="rw-bar"><i style="--i:${i};height:${Math.round(v / dmax * 100)}%"></i></span><b>${v}</b><small>${DOWS[i]}</small></div>`).join("")}</div></div>`;
-  $("#repBody").innerHTML = kpi + chart + `<div class="grid g2">${porTipo}${lug}</div>` + sem;
+  const nLug = Object.keys(lugares).length, salidas = Object.values(lugares).reduce((a, b) => a + b, 0);
+  const lug = `<div class="card"><div class="card-h"><div><div class="sec-t">Fuera de casa</div><div class="rep-hint">${nLug ? `${salidas} ${salidas === 1 ? "salida" : "salidas"} a ${nLug} ${nLug === 1 ? "municipio" : "municipios"}${kmT ? " · ~" + fmtKm(kmT) + " recorridos" : ""}` : "Dónde fueron tus compromisos"}</div></div></div>
+    ${top5.length ? `<div class="rep-rows">${top5.map(([n2, v], i) => `<div class="rep-row"><span class="rr-n">${i + 1}</span><div class="rr-t"><b>${esc(n2)}</b><span>${v} ${v === 1 ? "visita" : "visitas"}</span></div><div class="rr-bar"><i style="width:${Math.round(v / top5[0][1] * 100)}%" class="acc"></i></div></div>`).join("")}</div>` : `<div class="rep-none">${ico("casa")}<span>Todas tus citas fueron en tu municipio.</span></div>`}</div>`;
+
+  // ── En pocas palabras: lo que dicen tus números
+  const tit = pct == null ? "Aún no has cerrado citas" : pct >= 90 ? "Vas excelente" : pct >= 75 ? "Vas muy bien" : pct >= 50 ? "Vas a medio camino" : "Toca retomar el ritmo";
+  const ins = [];
+  if (delta != null) ins.push(delta > 2 ? ["up", "Mejoraste", `${delta} puntos más que ${antes}`] : delta < -2 ? ["down", "Bajaste", `${-delta} puntos menos que ${antes}`] : ["flat", "Estable", `igual que ${antes} (${prev.p}%)`]);
+  if (nm > 1) { const best = cols.filter(x => x.c >= 2).sort((a, b) => b.p - a.p || b.c - a.c)[0]; if (best) ins.push(["star", "Mejor mes", `${best.full.split(" ")[0]} con ${best.p}%`]); }
+  if (racha >= 3) ins.push(["fire", "Racha", `${racha} cumplidas seguidas`]);
+  if (c.pend) ins.push(["pend", "Por confirmar", `${c.pend} ${c.pend === 1 ? "cita" : "citas"} sin respuesta`]);
+  else if (frTop) ins.push(["time", "Tu franja", `${frTop[1].toLowerCase()}, ${frP(frTop[0])}% de tus citas`]);
+  const IC = { up: "sube", down: "sube", flat: "menos", star: "estrella", fire: "llama", pend: "alerta", time: "reloj" };
+  const story = `<div class="card rep-story">
+    <div class="rs-ring">${ringSVG(pct, "big")}<div class="rs-pct"><b class="rs-n">${pct == null ? "—" : pct}</b>${pct == null ? "" : "<small>%</small>"}<span>asistencia</span></div></div>
+    <div class="rs-body"><span class="rs-k">${PER[repPer][0]} · en pocas palabras</span><h2>${tit}</h2>
+      <p>${c.c ? `Cumpliste <b>${c.ok}</b> de <b>${c.c}</b> ${c.c === 1 ? "cita cerrada" : "citas cerradas"}` : `Tienes ${c.t} ${c.t === 1 ? "cita pasada" : "citas pasadas"}`}${c.no ? ` y faltaste a <b class="bad">${c.no}</b>` : ""}.${c.pend ? ` ${c.pend === 1 ? "Falta" : "Faltan"} confirmar ${c.pend}.` : ""}</p>
+</div>
+    ${ins.length ? `<div class="rs-ins">${ins.slice(0, 3).map(([k, a, b]) => `<span class="ri ${k}">${ico(IC[k])}<span><b>${a}</b><em>${b}</em></span></span>`).join("")}</div>` : ""}
+    <div class="rs-kpis">
+      <span class="rk ok">${ico("check")}<b class="rs-n">${c.ok}</b><em>${c.ok === 1 ? "Cumplida" : "Cumplidas"}</em></span>
+      <span class="rk no">${ico("x")}<b class="rs-n">${c.no}</b><em>${c.no === 1 ? "No asistida" : "No asistidas"}</em></span>
+      <span class="rk pe">${ico("reloj")}<b class="rs-n">${c.pend}</b><em>Sin confirmar</em></span>
+      <span class="rk fi">${ico("llama")}<b class="rs-n">${racha}</b><em>Racha actual</em></span></div></div>`;
+
+  $("#repBody").innerHTML = story + chart + `<div class="grid g2">${porTipo}${lug}</div>` + sem;
+
+  // Detalle de la columna elegida (toque o paso del mouse)
+  const det = $("#rcDet");
+  const pick = i => { const x = cols[i]; $$(".rc-col").forEach((b, j) => b.classList.toggle("sel", j === i));
+    det.innerHTML = `<b class="rd-t">${esc(x.full)}${x.now ? ` <span class="rd-now">${nm > 1 ? "este mes" : "esta semana"}</span>` : ""}</b>
+      ${x.t ? `<span class="rd-s"><i class="ok"></i>${x.ok} ${x.ok === 1 ? "cumplida" : "cumplidas"}</span><span class="rd-s"><i class="no"></i>${x.no} no ${x.no === 1 ? "asistida" : "asistidas"}</span>${x.pend ? `<span class="rd-s"><i class="pe"></i>${x.pend} sin confirmar</span>` : ""}
+      <span class="rd-p ${tono(x.p)}">${x.p == null ? "Sin cerrar" : x.p + "% asistencia"}</span>` : `<span class="rd-s dim">${x.fut ? "Aún no llega" : "Sin citas"}</span>`}`;
+    Motion.swap(det, "sw-up"); };
+  $$(".rc-col").forEach(b => { const i = +b.dataset.col;
+    b.addEventListener("click", () => { Haptic.tap(); pick(i); });
+    b.addEventListener("pointerenter", ev => { if (ev.pointerType === "mouse") pick(i); }); });
+  pick(sel0);
 }
 
 /* ───────────────────────── Hoja de cita (formulario) ─────────────────────────
@@ -1070,9 +1127,10 @@ function openEventSheet(e, preset) {
   let type = TYPES[d.type] ? d.type : "cita", dur = Number(d.duration) || 60, rep = "no", hasta = "3m", scope = "una", sinHora = editing && !d.time;
   const days = Array.from({ length: 14 }, (_, i) => { const x = parseYmd(TODAY()); x.setDate(x.getDate() + i); return x; });
   const dayChip = (x, i) => `<button type="button" class="ef-day ${festivo(ymd(x)) ? "fest" : ""}" data-qd="${ymd(x)}" ${festivo(ymd(x)) ? `title="Festivo: ${esc(festivo(ymd(x)).n)}"` : ""}><span>${i === 0 ? "Hoy" : i === 1 ? "Mañana" : DOWS[(x.getDay() + 6) % 7]}</span><b>${x.getDate()}</b><small>${MONTHS[x.getMonth()].slice(0, 3)}</small></button>`;
-  const sh = openSheet(`<div class="sheet-h"><div><div class="eyebrow">${editing ? "Editar" : "Nueva cita"}</div><h2>${editing ? "Editar cita" : "¿Qué vas a agendar?"}</h2></div><button class="icon-btn" data-close aria-label="Cerrar">${ico("x")}</button></div>
+  const sh = openSheet(`<div class="sheet-h"><div class="ef-head"><span class="ef-badge" id="efBadge" style="--c:${tColor(type)}">${ico(TICO[type])}</span><div><div class="eyebrow">${editing ? "Editar" : "Nueva cita"}</div><h2>${editing ? "Editar cita" : "¿Qué vas a agendar?"}</h2></div></div><button class="icon-btn" data-close aria-label="Cerrar">${ico("x")}</button></div>
     <form id="evForm" class="ef" autocomplete="off" novalidate>
-      <input class="ef-title" id="fTitle" required maxlength="80" placeholder="Ej: Control médico, reunión con Andrea…" value="${esc(d.title)}" autofocus aria-label="Título">
+      <input class="ef-title" id="fTitle" required maxlength="80" placeholder="Ej: Control médico, reunión con Andrea…" value="${esc(d.title)}" autofocus aria-label="Título" aria-describedby="efErr">
+      <div class="ef-err" id="efErr" hidden>${ico("alerta")}Ponle un nombre a tu cita para poder agendarla</div>
       <div class="ef-types" role="group" aria-label="Tipo">${Object.entries(TYPES).map(([k, v]) => `<button type="button" class="ef-type" data-type="${k}" style="--c:${tColor(k)}" aria-pressed="${type === k}"><span>${ico(TICO[k])}</span>${v}</button>`).join("")}</div>
       <section class="ef-sec"><div class="ef-lbl">${ico("agenda")}Cuándo</div>
         <div class="ef-days" id="efDays">${days.map(dayChip).join("")}<label class="ef-day ef-other" id="efOther"><span>Otra</span><b>${ico("agenda")}</b><small>fecha</small><input type="date" id="fDate" min="${minD}" max="${MAXDATE()}" value="${esc(d.date)}" aria-label="Elegir otra fecha"></label></div>
@@ -1100,7 +1158,8 @@ function openEventSheet(e, preset) {
   const combo = makeCombo($("#fMuniBox"), $("#fMuni"), m => { muni = m; Haptic.tap(); Sfx.play("toque"); preview(); });
   combo.set(muni);
   const press = (sel, el) => sh.querySelectorAll(sel).forEach(x => x.setAttribute("aria-pressed", x === el));
-  sh.querySelectorAll("[data-type]").forEach(b => b.addEventListener("click", () => { type = b.dataset.type; press("[data-type]", b); Haptic.tap(); summary(); }));
+  sh.querySelectorAll("[data-type]").forEach(b => b.addEventListener("click", () => { type = b.dataset.type; press("[data-type]", b); Haptic.tap();
+    const bd = $("#efBadge"); bd.style.setProperty("--c", tColor(type)); bd.innerHTML = ico(TICO[type]); bd.classList.remove("ef-pop"); void bd.offsetWidth; bd.classList.add("ef-pop"); summary(); }));
   sh.querySelectorAll("[data-dur]").forEach(b => b.addEventListener("click", () => { dur = +b.dataset.dur; press("[data-dur]", b); Haptic.tap(); preview(); }));
   sh.querySelectorAll("[data-qd]").forEach(b => b.addEventListener("click", () => { $("#fDate").value = b.dataset.qd; Haptic.tap(); syncDays(); preview(); }));
   sh.querySelectorAll("[data-rep]").forEach(b => b.addEventListener("click", () => { rep = b.dataset.rep; press("[data-rep]", b); $("#efUntil").hidden = rep === "no"; Haptic.tap(); summary(); }));
@@ -1110,7 +1169,7 @@ function openEventSheet(e, preset) {
   $("#fTime").addEventListener("change", preview);
   $("#fAllDay").addEventListener("change", ev => { sinHora = ev.target.checked; $("#efTimeBox").classList.toggle("off", sinHora); $("#fTime").disabled = sinHora; preview(); });
   $("#efTimeBox").classList.toggle("off", sinHora); $("#fTime").disabled = sinHora;
-  $("#fTitle").addEventListener("input", summary);
+  $("#fTitle").addEventListener("input", () => { if ($("#fTitle").value.trim()) $("#efErr").hidden = true; summary(); });
   function syncDays() {
     const v = $("#fDate").value; let hit = false;
     sh.querySelectorAll("[data-qd]").forEach(b => { const on = b.dataset.qd === v; b.setAttribute("aria-pressed", on); if (on) hit = true; });
@@ -1126,7 +1185,10 @@ function openEventSheet(e, preset) {
     const fSerie = n ? serieDates(v, rep, hasta).filter(x => festivo(x)).length : 0;
     if ($("#efCount")) $("#efCount").textContent = n ? `Se crearán ${n} citas${fSerie ? ` · ${fSerie} ${fSerie === 1 ? "cae en festivo" : "caen en festivo"}` : ""}` : "";
     if ($("#efEnd")) $("#efEnd").textContent = sinHora || !$("#fTime").value ? "" : "· termina " + finDe($("#fTime").value, dur);
-    box.innerHTML = `<span class="ef-dot" style="--c:${tColor(type)}"></span><b>${esc(cap1(relDay(v) || fmtShort(parseYmd(v))))}</b>${sinHora ? " · todo el día" : " · " + fmtTime($("#fTime").value) + " a " + finDe($("#fTime").value, dur)}${muni ? " · " + esc(muni.n) : ""}${n ? ` · <span class="ef-rep">${ico("recargar")}${n}</span>` : ""}${scope === "sig" ? ` · <span class="ef-rep">${ico("recargar")}esta y siguientes</span>` : ""}`;
+    const tt = $("#fTitle").value.trim();
+    box.style.setProperty("--c", tColor(type));
+    box.innerHTML = `<span class="ef-sum-i">${ico(TICO[type])}</span><span class="ef-sum-t"><b class="${tt ? "" : "dim"}">${tt ? esc(tt) : "Sin nombre todavía"}</b>
+      <span><em>${esc(cap1(relDay(v) || fmtShort(parseYmd(v))))}</em>${sinHora ? " · todo el día" : " · " + fmtTime($("#fTime").value) + " a " + finDe($("#fTime").value, dur)}${muni ? " · " + esc(muni.n) : ""}${n ? ` · <span class="ef-rep">${ico("recargar")}${n} citas</span>` : ""}${scope === "sig" ? ` · <span class="ef-rep">${ico("recargar")}esta y siguientes</span>` : ""}</span></span>`;
   }
   let pv = 0;
   function preview() {
@@ -1156,7 +1218,7 @@ function openEventSheet(e, preset) {
     ev.preventDefault();
     const data = { title: $("#fTitle").value.trim(), type, date: $("#fDate").value, time: sinHora ? "" : $("#fTime").value, duration: dur, ...locOf(muni),
       place: $("#fPlace").value.trim(), contact: $("#fContact").value.trim(), notes: $("#fNotes").value.trim() };
-    if (!data.title) { $("#fTitle").focus(); $("#fTitle").classList.add("shake"); setTimeout(() => $("#fTitle").classList.remove("shake"), 500); Haptic.error(); Sfx.play("error"); return; }
+    if (!data.title) { $("#efErr").hidden = false; $("#fTitle").focus(); $("#fTitle").classList.add("shake"); setTimeout(() => $("#fTitle").classList.remove("shake"), 500); Haptic.error(); Sfx.play("error"); return; }
     if (!data.date || (data.date < TODAY() && !(editing && data.date === e.date)) || data.date > MAXDATE()) { toast("Elige una fecha desde hoy hasta el 31 de diciembre de " + (NOW().getFullYear() + 1) + ".", "warn", "error"); return; }
     if (!editing && S.events.some(x => norm(x.title) === norm(data.title) && x.date === data.date && (x.time || "") === (data.time || ""))) { toast("Ya tienes esa misma cita ese día a esa hora.", "warn", "error"); return; }
     const btn = ev.submitter || $("#evForm button[type=submit]"); if (btn) { if (btn.disabled) return; btn.disabled = true; }
