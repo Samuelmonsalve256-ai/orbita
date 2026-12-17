@@ -14,6 +14,7 @@
   --acc-soft:color-mix(in srgb, var(--acc) 16%, transparent);
   --grad:linear-gradient(135deg, var(--acc) 0%, var(--acc-2) 100%);
   --ok:#059669; --ok-bg:#e9faf2; --warn:#b45309; --warn-bg:#fff7e8; --warn-line:#f5b54a; --bad:#e11d48; --bad-bg:#fff1f3;
+  --fest:#e5484d; --fest-bg:color-mix(in srgb,var(--fest) 9%,#fff);
   --t-cita:#0284c7; --t-compromiso:#d97706; --t-viaje:#7c3aed; --t-llamada:#059669; --t-personal:#db2777;
   --r:16px; --r-sm:11px;
   --sh-1:0 1px 2px rgba(15,23,42,.04), 0 4px 14px -6px rgba(15,23,42,.08);
@@ -979,3 +980,41 @@ small.ap{ font-size:.62em; font-weight:700; margin-left:2px; color:var(--text3);
 .miss-btns .btn{ flex:1; }
 .fev .tm{ min-width:66px; } .fev .tm b{ white-space:nowrap; } .tl-time{ white-space:nowrap; }
 .ef-foot{ z-index:5; }
+/* ── Festivos ── */
+.day.fest .n b{ color:var(--fest); }
+.day.fest.today .n b{ color:#fff; }
+.day.fest:not(.past){ background:linear-gradient(180deg, color-mix(in srgb,var(--fest) 5%,transparent), transparent 70%); }
+.fest-l{ display:block; font-size:.68rem; font-weight:700; color:var(--fest); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; letter-spacing:-.01em; }
+.day.past .fest-l{ opacity:.55; }
+.mh-chip.fest-c b{ color:var(--fest); }
+.dp-date.fest{ background:var(--fest-bg) !important; color:var(--fest) !important; box-shadow:none !important; }
+.dp-date.fest *{ color:var(--fest) !important; }
+.fest-band{ display:flex; align-items:center; gap:10px; padding:10px 12px; border-radius:12px; background:var(--fest-bg); color:var(--fest); }
+.fest-band .ico{ width:18px; height:18px; flex:none; }
+.fest-band b{ display:block; font-size:.7rem; text-transform:uppercase; letter-spacing:.08em; }
+.fest-band span{ font-weight:700; color:var(--text); font-size:.9rem; }
+.fest-b{ display:inline-flex; align-items:center; gap:4px; margin-left:auto; padding:2px 8px; border-radius:999px; font-size:.72rem; font-weight:700; color:var(--fest); background:var(--fest-bg); white-space:nowrap; }
+.fest-b .ico, .gap-f .ico{ width:12px; height:12px; }
+.gap-f{ display:inline-flex; align-items:center; gap:4px; color:var(--fest); font-weight:700; margin-left:6px; }
+.ws.fest:not(.today) .wn{ color:var(--fest); }
+.ws.fest:not(.today) .cnt{ color:var(--fest); }
+.ws.fest:not(.today){ border-color:color-mix(in srgb,var(--fest) 22%,var(--border)); }
+.ws.fest.today .cnt{ font-weight:800; }
+.ef-day.fest b{ color:var(--fest); }
+.ef-day.fest[aria-pressed="true"] b{ color:inherit; }
+.ef-day.fest::after{ content:""; position:absolute; top:7px; right:7px; width:5px; height:5px; border-radius:50%; background:var(--fest); }
+.ef-day{ position:relative; }
+.ef-fest{ display:flex; align-items:center; gap:8px; padding:8px 12px; border-radius:11px; background:var(--fest-bg); color:var(--text2); font-size:.86rem; animation:fadeIn .25s var(--ease); }
+.ef-fest .ico{ width:15px; height:15px; color:var(--fest); flex:none; }
+.ef-fest b{ color:var(--fest); }
+.fest-ban{ width:100%; text-align:left; cursor:pointer; border:1px solid color-mix(in srgb,var(--fest) 18%,var(--border)); background:linear-gradient(100deg, var(--fest-bg), var(--surface) 70%); color:var(--text); font:inherit; display:flex; align-items:center; gap:12px; }
+.fest-ban .fb-ico{ width:36px; height:36px; border-radius:11px; display:grid; place-items:center; background:var(--fest); color:#fff; flex:none; box-shadow:0 8px 16px -8px var(--fest); }
+.fest-ban .fb-ico .ico{ width:18px; height:18px; }
+.fest-ban .x{ flex:1; min-width:0; font-size:.9rem; color:var(--text2); }
+.fest-ban .x b{ color:var(--text); }
+.fest-ban .x span{ display:block; font-size:.8rem; color:var(--text3); margin-top:1px; }
+.fest-ban > .ico:last-child{ color:var(--text3); width:18px; height:18px; }
+@media (max-width:640px){
+  .fest-l{ font-size:.56rem; text-align:center; }
+  .day.fest .n{ justify-content:center; }
+}

@@ -48,6 +48,44 @@ const minMonth = () => monthStart(NOW());
 const maxMonth = () => new Date(NOW().getFullYear() + 1, 11, 1);
 function relDay(ds) { const t = TODAY(); if (ds === t) return "Hoy"; const d1 = parseYmd(t); d1.setDate(d1.getDate() + 1); if (ds === ymd(d1)) return "Mañana"; return null; }
 
+/* ───────────────────────── Festivos de Colombia ─────────────────────────
+   Se calculan aquí mismo (sin internet), para cualquier año:
+   · Fijos: 1 ene, 1 may, 20 jul, 7 ago, 8 dic, 25 dic.
+   · Ley Emiliani (se corren al lunes siguiente): Reyes, San José, San Pedro, Asunción, Raza, Todos los Santos, Cartagena.
+   · Según la Pascua: Jueves y Viernes Santo; Ascensión, Corpus Christi y Sagrado Corazón (en lunes). */
+const FEST_CACHE = {};
+function pascua(y) {   // algoritmo de Meeus/Jones/Butcher
+  const a = y % 19, b = Math.floor(y / 100), c = y % 100, d = Math.floor(b / 4), e = b % 4, f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3);
+  const h = (19 * a + b - d - g + 15) % 30, i = Math.floor(c / 4), k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const mes = Math.floor((h + l - 7 * m + 114) / 31), dia = ((h + l - 7 * m + 114) % 31) + 1; return new Date(y, mes - 1, dia);
+}
+function festivosDe(y) {
+  if (FEST_CACHE[y]) return FEST_CACHE[y];
+  const out = {}, add = (d, n, corto) => { out[ymd(d)] = { n, corto: corto || n }; };
+  const lunes = d => { const x = new Date(d); const w = x.getDay(); if (w !== 1) x.setDate(x.getDate() + ((8 - w) % 7)); return x; };
+  const fijo = (m, d, n, c) => add(new Date(y, m - 1, d), n, c), movil = (m, d, n, c) => add(lunes(new Date(y, m - 1, d)), n, c);
+  const P = pascua(y), mas = n => { const x = new Date(P); x.setDate(x.getDate() + n); return x; };
+  fijo(1, 1, "Año Nuevo"); movil(1, 6, "Día de los Reyes Magos", "Reyes Magos"); movil(3, 19, "Día de San José", "San José");
+  add(mas(-3), "Jueves Santo"); add(mas(-2), "Viernes Santo");
+  fijo(5, 1, "Día del Trabajo"); add(lunes(mas(39)), "Ascensión del Señor", "Ascensión"); add(lunes(mas(60)), "Corpus Christi"); add(lunes(mas(68)), "Sagrado Corazón");
+  movil(6, 29, "San Pedro y San Pablo", "San Pedro"); fijo(7, 20, "Día de la Independencia", "Independencia"); fijo(8, 7, "Batalla de Boyacá");
+  movil(8, 15, "La Asunción de la Virgen", "Asunción"); movil(10, 12, "Día de la Diversidad Étnica y Cultural", "Día de la Raza"); movil(11, 1, "Día de Todos los Santos", "Todos los Santos");
+  movil(11, 11, "Independencia de Cartagena", "Cartagena"); fijo(12, 8, "Inmaculada Concepción", "Inmaculada"); fijo(12, 25, "Navidad");
+  return FEST_CACHE[y] = out;
+}
+const festivo = ds => (PREFS.festivos === false || !ds) ? null : festivosDe(+ds.slice(0, 4))[ds] || null;
+/* Puentes: fines de semana largos (sábado a lunes festivo, o jueves y viernes santo) */
+function puentesProximos(dias) {
+  const out = [], t = parseYmd(TODAY());
+  for (let i = 0; i <= dias; i++) { const d = new Date(t); d.setDate(t.getDate() + i); const ds = ymd(d), f = festivo(ds); if (!f) continue;
+    if (d.getDay() === 1) { const s = new Date(d); s.setDate(d.getDate() - 2); out.push({ desde: s, hasta: d, f, ds, tipo: "puente" }); }
+    else if (d.getDay() === 4) { const nx = new Date(d); nx.setDate(d.getDate() + 1); if (festivo(ymd(nx))) { const dom = new Date(d); dom.setDate(d.getDate() + 3); out.push({ desde: d, hasta: dom, f: { n: "Semana Santa", corto: "Semana Santa" }, ds, tipo: "santa" }); i += 1; } }
+  }
+  return out;
+}
+const fCorto = d => `${DOWS[(d.getDay() + 6) % 7].toLowerCase()} ${d.getDate()}`;
+const fBadge = f => f ? `<span class="fest-b">${ico("bandera")}${esc(f.n)}</span>` : "";
+
 /* ───────────────────────── Tipos de evento ───────────────────────── */
 const TYPES = { cita: "Cita", compromiso: "Compromiso", viaje: "Viaje", llamada: "Llamada", personal: "Personal" };
 
@@ -560,10 +598,12 @@ function renderInicio() {
     ${pend.slice(0, 4).map(e => `<div class="cf-row"><div class="cf-ev" data-open="${esc(e.id)}"><b>${esc(e.title)}</b><span>${esc(cap1(relDayPast(e.date)))} · ${fmtTime(e.time)}</span></div><div class="cf-act"><button class="btn sm ok" data-done="${esc(e.id)}">${ico("check")}Sí asistí</button><button class="btn sm danger" data-missed="${esc(e.id)}">${ico("x")}No asistí</button></div></div>`).join("")}
     ${pend.length > 4 ? `<a class="btn sm ghost" href="#agenda">Ver las ${pend.length - 4} restantes</a>` : ""}</div>` : "";
   // Tu semana
-  $("#weekStrip").innerHTML = Array.from({ length: 7 }, (_, i) => { const d = new Date(y, mo, now.getDate() + i); const ds = ymd(d); const ev = onDay(ds);
-    return `<button type="button" class="ws ${i === 0 ? "today" : ""}" data-goday="${ds}" aria-label="${esc(fmtDay(d))}: ${ev.length} eventos"><span class="wd">${i === 0 ? "Hoy" : DOWS[(d.getDay() + 6) % 7]}</span><span class="wn">${d.getDate()}</span><span class="dots">${ev.slice(0, 4).map(e => `<i style="--c:${dotColor(e)}"></i>`).join("")}</span><span class="cnt">${ev.length ? ev.length + (ev.length === 1 ? " cita" : " citas") : "libre"}</span></button>`; }).join("");
+  $("#weekStrip").innerHTML = Array.from({ length: 7 }, (_, i) => { const d = new Date(y, mo, now.getDate() + i); const ds = ymd(d); const ev = onDay(ds); const fe = festivo(ds);
+    return `<button type="button" class="ws ${i === 0 ? "today" : ""} ${fe ? "fest" : ""}" data-goday="${ds}" aria-label="${esc(fmtDay(d))}${fe ? ", festivo: " + esc(fe.n) : ""}: ${ev.length} eventos" ${fe ? `title="${esc(fe.n)}"` : ""}><span class="wd">${i === 0 ? "Hoy" : DOWS[(d.getDay() + 6) % 7]}</span><span class="wn">${d.getDate()}</span><span class="dots">${ev.slice(0, 4).map(e => `<i style="--c:${dotColor(e)}"></i>`).join("")}</span><span class="cnt">${fe ? "Festivo" : ev.length ? ev.length + (ev.length === 1 ? " cita" : " citas") : "libre"}</span></button>`; }).join("");
   // Avisos de ruta (solo si hay)
-  $("#banners").innerHTML = (monthWarn[y + "-" + mo] || []).slice(0, 2).map(w => `<div class="banner red">${ico("carro")}<div class="x">${esc(w)}</div></div>`).join("");
+  const pu = puentesProximos(14)[0];
+  $("#banners").innerHTML = (pu ? `<button type="button" class="banner fest-ban" data-goday="${pu.ds}"><span class="fb-ico">${ico("bandera")}</span><div class="x"><b>${pu.tipo === "santa" ? "Semana Santa" : "Puente festivo"}</b> · ${esc(cap1(fCorto(pu.desde)))} a ${esc(fCorto(pu.hasta))}${pu.tipo === "puente" ? " · " + esc(pu.f.n) : ""}<span>${(() => { const n = sorted().filter(e => e.date >= ymd(pu.desde) && e.date <= ymd(pu.hasta)).length; return n ? n + (n === 1 ? " cita agendada en esos días" : " citas agendadas en esos días") : "Días libres para descansar o viajar"; })()}</span></div>${ico("der")}</button>` : "")
+    + (monthWarn[y + "-" + mo] || []).slice(0, 2).map(w => `<div class="banner red">${ico("carro")}<div class="x">${esc(w)}</div></div>`).join("");
   // Próximo compromiso
   const nc = $("#nextCard");
   if (!nextEv) {
@@ -660,10 +700,11 @@ function renderAgenda() {
   const firstDay = (y === NOW().getFullYear() && m === NOW().getMonth()) ? NOW().getDate() : 1;
   let free = 0; for (let d = firstDay; d <= dim; d++) { const ds = y + "-" + pad(m + 1) + "-" + pad(d); if (!mEv.some(e => e.date === ds)) free++; }
   const away = new Set(mEv.filter(e => { const l = evLoc(e); return l && !sameLoc(l, homeLoc()); }).map(e => e.date)).size;
+  const fMes = PREFS.festivos === false ? 0 : Object.keys(festivosDe(y)).filter(k => +k.slice(5, 7) === m + 1).length;
   const counts = Object.keys(TYPES).map(k => [k, mEv.filter(e => (TYPES[e.type] ? e.type : "cita") === k).length]);
   $("#monthHero").innerHTML = `<div class="mh-nav"><button class="icon-btn" id="calPrev" aria-label="Mes anterior" ${calM <= minMonth() ? "disabled" : ""}>${ico("izq")}</button>
       <div class="mh-name"><b>${MONTHS[m]}</b><span>${y}</span></div><button class="icon-btn" id="calNext" aria-label="Mes siguiente" ${calM >= maxMonth() ? "disabled" : ""}>${ico("der")}</button></div>
-    <div class="mh-stats"><div class="mh-chips"><span class="mh-chip"><b>${mEv.length}</b>${mEv.length === 1 ? "compromiso" : "compromisos"}</span><span class="mh-chip"><b style="color:var(--ok)">${mEv.filter(e => e.done).length}</b>cumplidos</span>${mEv.some(e => stOf(e) === "no" || stOf(e) === "pend") ? `<span class="mh-chip"><b style="color:var(--bad)">${mEv.filter(e => stOf(e) === "no" || stOf(e) === "pend").length}</b>sin asistir o confirmar</span>` : ""}<span class="mh-chip"><b>${away}</b>${away === 1 ? "día fuera de casa" : "días fuera de casa"}</span><span class="mh-chip"><b>${free}</b>días libres</span></div>
+    <div class="mh-stats"><div class="mh-chips"><span class="mh-chip"><b>${mEv.length}</b>${mEv.length === 1 ? "compromiso" : "compromisos"}</span><span class="mh-chip"><b style="color:var(--ok)">${mEv.filter(e => e.done).length}</b>cumplidos</span>${mEv.some(e => stOf(e) === "no" || stOf(e) === "pend") ? `<span class="mh-chip"><b style="color:var(--bad)">${mEv.filter(e => stOf(e) === "no" || stOf(e) === "pend").length}</b>sin asistir o confirmar</span>` : ""}<span class="mh-chip"><b>${away}</b>${away === 1 ? "día fuera de casa" : "días fuera de casa"}</span><span class="mh-chip"><b>${free}</b>días libres</span>${fMes ? `<span class="mh-chip fest-c"><b>${fMes}</b>${fMes === 1 ? "festivo" : "festivos"}</span>` : ""}</div>
       ${mEv.length ? `<div class="mix" title="${counts.filter(c => c[1]).map(c => TYPES[c[0]] + ": " + c[1]).join(" · ")}">${counts.filter(c => c[1]).map(c => `<i style="--c:${tColor(c[0])};flex-grow:${c[1]}"></i>`).join("")}</div>` : `<div class="dim" style="font-size:.84rem">Mes despejado: aprovecha para agendar.</div>`}</div>
     <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sm" id="calToday">Hoy</button><button class="btn sm primary" data-new ${isPastDay(selDay) ? "" : `data-newdate="${selDay}"`}>${ico("plus")}Agendar</button></div>`;
   $("#calPrev").onclick = () => { calM = new Date(y, m - 1, 1); renderAgenda(); };
@@ -676,11 +717,12 @@ function renderAgenda() {
   for (let i = 0; i < 42; i++) {
     const d = new Date(start); d.setDate(start.getDate() + i);
     if (i >= 35 && d.getMonth() !== m) break;
-    const ds = ymd(d), out = d.getMonth() !== m, evs = onDay(ds), past = isPastDay(ds), we = i % 7 > 4;
-    html += `<div class="day ${out ? "out" : ""} ${ds === t ? "today" : ""} ${ds === selDay ? "sel" : ""} ${past ? "past" : ""} ${we ? "we" : ""}" ${out ? 'aria-hidden="true"' : `data-day="${ds}" role="button" tabindex="0"`} aria-label="${esc(fmtDay(d))}${past ? " (ya pasó)" : ""}, ${evs.length} eventos">
+    const ds = ymd(d), out = d.getMonth() !== m, evs = onDay(ds), past = isPastDay(ds), we = i % 7 > 4, fe = out ? null : festivo(ds);
+    html += `<div class="day ${out ? "out" : ""} ${ds === t ? "today" : ""} ${ds === selDay ? "sel" : ""} ${past ? "past" : ""} ${we ? "we" : ""} ${fe ? "fest" : ""}" ${out ? 'aria-hidden="true"' : `data-day="${ds}" role="button" tabindex="0"`} aria-label="${esc(fmtDay(d))}${fe ? ", festivo: " + esc(fe.n) : ""}${past ? " (ya pasó)" : ""}, ${evs.length} eventos">
       <span class="n"><b>${d.getDate()}</b>${ds === t ? "<small>Hoy</small>" : evs.some(e => stOf(e) === "pend" || stOf(e) === "no") ? '<em class="alert-dot" title="Cita sin confirmar o no asistida"></em>' : ""}</span>
-      ${evs.slice(0, 3).map(e => `<span class="ev st-${stOf(e)}" style="--c:${dotColor(e)};color:${dotColor(e)}">${esc((e.time ? horaCorta(e.time) + " " : "") + e.title)}</span>`).join("")}
-      ${evs.length > 3 ? `<span class="more">+${evs.length - 3} más</span>` : ""}
+      ${fe ? `<span class="fest-l" title="${esc(fe.n)}">${esc(fe.corto)}</span>` : ""}
+      ${evs.slice(0, fe ? 2 : 3).map(e => `<span class="ev st-${stOf(e)}" style="--c:${dotColor(e)};color:${dotColor(e)}">${esc((e.time ? horaCorta(e.time) + " " : "") + e.title)}</span>`).join("")}
+      ${evs.length > (fe ? 2 : 3) ? `<span class="more">+${evs.length - (fe ? 2 : 3)} más</span>` : ""}
       ${!past && !out ? `<button type="button" class="add-mini" data-new data-newdate="${ds}" aria-label="Agendar el ${esc(fmtDay(d))}">${ico("plus")}</button>` : ""}
       ${evs.length && !past ? `<span class="load"><i style="width:${Math.round(evs.length / maxDay * 100)}%"></i></span>` : ""}</div>`;
   }
@@ -690,9 +732,11 @@ function renderAgenda() {
 function renderDayPanel() {
   const sd = parseYmd(selDay), past = isPastDay(selDay), list = onDay(selDay);
   const timed = list.filter(e => e.time), untimed = list.filter(e => !e.time);
-  let html = `<div class="dp-head"><div class="dp-date ${past ? "past" : ""}"><b>${sd.getDate()}</b><span>${esc(MONTHS[sd.getMonth()].slice(0, 3))}</span></div>
+  const fe = festivo(selDay);
+  let html = `<div class="dp-head"><div class="dp-date ${past ? "past" : ""} ${fe ? "fest" : ""}"><b>${sd.getDate()}</b><span>${esc(MONTHS[sd.getMonth()].slice(0, 3))}</span></div>
     <div style="min-width:0;flex:1"><div class="t">${esc(cap1(sd.toLocaleDateString("es-CO", { weekday: "long" })))}</div><div class="s">${esc(relLong(selDay))}${list.length ? " · " + list.length + (list.length === 1 ? " evento" : " eventos") : ""}</div></div>
     ${past ? "" : `<button class="btn sm primary" data-new data-newdate="${selDay}">${ico("plus")}Agregar</button>`}</div>`;
+  if (fe) html += `<div class="fest-band">${ico("bandera")}<div><b>Festivo</b><span>${esc(fe.n)}</span></div></div>`;
   if (!list.length) {
     html += `<div class="free">${ico(past ? "reloj" : "sol")}<b>${past ? "Este día ya pasó" : "Día libre"}</b><span>${past ? "No se puede agendar en días pasados." : "No tienes nada agendado. Toca Agregar o el + de cualquier día."}</span></div>`;
   } else {
@@ -778,10 +822,11 @@ function renderFeed() {
   $("#upList").innerHTML = weeks.map(w => { const [wl, range] = weekLabel(w.mon); const n = w.days.reduce((s, d) => s + d.evs.length, 0);
     return `<div class="wk"><div class="wk-h">${wl}<span class="range">${range}</span><span class="badge" style="--c:var(--acc)">${n} ${n === 1 ? "evento" : "eventos"}</span></div>${w.days.map(d => {
       const dt = parseYmd(d.ds); let gap = "";
-      if (prev) { const g = Math.round((dt - parseYmd(prev)) / 864e5) - 1; if (g >= 1) gap = `<div class="gap">${g === 1 ? "1 día libre" : g + " días libres"}</div>`; }
+      if (prev) { const g = Math.round((dt - parseYmd(prev)) / 864e5) - 1; if (g >= 1) { const fs = []; for (let k = 1; k <= g; k++) { const x = new Date(parseYmd(prev)); x.setDate(x.getDate() + k); const f = festivo(ymd(x)); if (f) fs.push(f.corto + " (" + fCorto(x) + ")"); }
+        gap = `<div class="gap">${g === 1 ? "1 día libre" : g + " días libres"}${fs.length ? ` <span class="gap-f">${ico("bandera")}${esc(fs.join(" · "))}</span>` : ""}</div>`; } }
       prev = d.ds; const rel = relDay(d.ds);
       return gap + `<div class="fday"><div class="ftile ${d.ds === t ? "today" : ""}"><b>${dt.getDate()}</b><span>${DOWS[(dt.getDay() + 6) % 7]}</span></div>
-        <div class="fday-body"><div class="fday-h">${rel ? `<span class="rel">${rel}</span>·` : ""}<span>${esc(cap1(fmtDay(dt)))}</span></div>${d.evs.map(feedEvent).join("")}</div></div>`; }).join("")}</div>`; }).join("");
+        <div class="fday-body"><div class="fday-h">${rel ? `<span class="rel">${rel}</span>·` : ""}<span>${esc(cap1(fmtDay(dt)))}</span>${fBadge(festivo(d.ds))}</div>${d.evs.map(feedEvent).join("")}</div></div>`; }).join("")}</div>`; }).join("");
 }
 $("#vwMes").addEventListener("click", () => { agView = "mes"; renderAgenda(); });
 $("#vwLista").addEventListener("click", () => { agView = "lista"; renderAgenda(); });
@@ -863,13 +908,14 @@ function openEventSheet(e, preset) {
   const serie = editing ? serieOf(e) : [];
   let type = TYPES[d.type] ? d.type : "cita", dur = Number(d.duration) || 60, rep = "no", hasta = "3m", scope = "una", sinHora = editing && !d.time;
   const days = Array.from({ length: 14 }, (_, i) => { const x = parseYmd(TODAY()); x.setDate(x.getDate() + i); return x; });
-  const dayChip = (x, i) => `<button type="button" class="ef-day" data-qd="${ymd(x)}"><span>${i === 0 ? "Hoy" : i === 1 ? "Mañana" : DOWS[(x.getDay() + 6) % 7]}</span><b>${x.getDate()}</b><small>${MONTHS[x.getMonth()].slice(0, 3)}</small></button>`;
+  const dayChip = (x, i) => `<button type="button" class="ef-day ${festivo(ymd(x)) ? "fest" : ""}" data-qd="${ymd(x)}" ${festivo(ymd(x)) ? `title="Festivo: ${esc(festivo(ymd(x)).n)}"` : ""}><span>${i === 0 ? "Hoy" : i === 1 ? "Mañana" : DOWS[(x.getDay() + 6) % 7]}</span><b>${x.getDate()}</b><small>${MONTHS[x.getMonth()].slice(0, 3)}</small></button>`;
   const sh = openSheet(`<div class="sheet-h"><div><div class="eyebrow">${editing ? "Editar" : "Nueva cita"}</div><h2>${editing ? "Editar cita" : "¿Qué vas a agendar?"}</h2></div><button class="icon-btn" data-close aria-label="Cerrar">${ico("x")}</button></div>
     <form id="evForm" class="ef" autocomplete="off" novalidate>
       <input class="ef-title" id="fTitle" required maxlength="80" placeholder="Ej: Control médico, reunión con Andrea…" value="${esc(d.title)}" autofocus aria-label="Título">
       <div class="ef-types" role="group" aria-label="Tipo">${Object.entries(TYPES).map(([k, v]) => `<button type="button" class="ef-type" data-type="${k}" style="--c:${tColor(k)}" aria-pressed="${type === k}"><span>${ico(TICO[k])}</span>${v}</button>`).join("")}</div>
       <section class="ef-sec"><div class="ef-lbl">${ico("agenda")}Cuándo</div>
         <div class="ef-days" id="efDays">${days.map(dayChip).join("")}<label class="ef-day ef-other" id="efOther"><span>Otra</span><b>${ico("agenda")}</b><small>fecha</small><input type="date" id="fDate" min="${minD}" max="${MAXDATE()}" value="${esc(d.date)}" aria-label="Elegir otra fecha"></label></div>
+        <div class="ef-fest" id="efFest" hidden></div>
         <div class="ef-row"><div class="ef-col"><span class="ef-mini">Hora</span><label class="ef-time" id="efTimeBox">${ico("reloj")}<input type="time" id="fTime" value="${esc(d.time || "09:00")}" aria-label="Hora"></label></div>
           <div class="ef-col ef-colw"><span class="ef-mini">Dura <i id="efEnd"></i></span><div class="seg ef-dur" role="group" aria-label="Cuánto dura">${[30, 60, 120, 240].map(m => `<button type="button" data-dur="${m}" aria-pressed="${dur === m}">${fmtDur(m)}</button>`).join("")}</div></div></div>
         <label class="ef-check"><span class="switch"><input type="checkbox" id="fAllDay" ${sinHora ? "checked" : ""}><span></span></span>Todo el día (sin hora)</label>
@@ -914,7 +960,10 @@ function openEventSheet(e, preset) {
   function summary() {
     const v = $("#fDate").value; const box = $("#efSum"); if (!box || !v) return;
     const n = !editing && rep !== "no" ? serieDates(v, rep, hasta).length : 0;
-    if ($("#efCount")) $("#efCount").textContent = n ? `Se crearán ${n} citas` : "";
+    const fv = festivo(v), fb = $("#efFest");
+    if (fb) { fb.hidden = !fv; if (fv) fb.innerHTML = `${ico("bandera")}<span>${esc(cap1(relDay(v) || fCorto(parseYmd(v))))} es festivo: <b>${esc(fv.n)}</b></span>`; }
+    const fSerie = n ? serieDates(v, rep, hasta).filter(x => festivo(x)).length : 0;
+    if ($("#efCount")) $("#efCount").textContent = n ? `Se crearán ${n} citas${fSerie ? ` · ${fSerie} ${fSerie === 1 ? "cae en festivo" : "caen en festivo"}` : ""}` : "";
     if ($("#efEnd")) $("#efEnd").textContent = sinHora || !$("#fTime").value ? "" : "· termina " + finDe($("#fTime").value, dur);
     box.innerHTML = `<span class="ef-dot" style="--c:${tColor(type)}"></span><b>${esc(cap1(relDay(v) || fmtShort(parseYmd(v))))}</b>${sinHora ? " · todo el día" : " · " + fmtTime($("#fTime").value) + " a " + finDe($("#fTime").value, dur)}${muni ? " · " + esc(muni.n) : ""}${n ? ` · <span class="ef-rep">${ico("recargar")}${n}</span>` : ""}${scope === "sig" ? ` · <span class="ef-rep">${ico("recargar")}esta y siguientes</span>` : ""}`;
   }
@@ -1459,6 +1508,7 @@ function renderSettings() {
   <div class="card set-sec" id="s-sonido"><div class="card-h"><div class="sec-t">Sonidos y animación</div></div>
     <div class="set-row"><div class="l"><b>Sonidos de acciones</b><span>Al guardar, completar, borrar, recibir respuestas y alertas.</span></div><div class="r">${sw("pSnd", PREFS.sonido)}</div></div>
     <div class="set-row"><div class="l"><b>Volumen</b></div><div class="r" style="min-width:230px"><input type="range" id="pVol" min="0" max="1" step="0.05" value="${PREFS.volumen}"><button class="btn sm" id="pTest">${ico("sonido")}Probar</button></div></div>
+    <div class="set-row"><div class="l"><b>Festivos de Colombia</b><span>Se marcan en el calendario, en tu semana y te aviso de los puentes.</span></div><div class="r">${sw("pFest", PREFS.festivos !== false)}</div></div>
     <div class="set-row"><div class="l"><b>Vibración</b><span>Un toque suave al cumplir, borrar y elegir. En iPhone necesita iOS 18 o más.</span></div><div class="r">${sw("pVib", PREFS.vibrar !== false)}</div></div>
     <div class="set-row"><div class="l"><b>Animaciones</b><span>Reducidas: todo aparece al instante.</span></div><div class="r"><div class="seg"><button type="button" data-anim="completas" aria-pressed="${PREFS.anim === "completas"}">Completas</button><button type="button" data-anim="reducidas" aria-pressed="${PREFS.anim === "reducidas"}">Reducidas</button></div></div></div>
   </div>
@@ -1524,6 +1574,7 @@ function renderSettings() {
   $("#pLock").onchange = e => { if (e.target.checked) { e.target.checked = false; activarBloqueo(); } else { LOCK = null; try { localStorage.removeItem(LOCKK); } catch (x) {} toast("Bloqueo desactivado en este dispositivo.", "", "toque"); renderSettings(); } };
   $$("#settings [data-after]").forEach(b => b.onclick = () => { LOCK.after = +b.dataset.after; lsSet(LOCKK, LOCK); Haptic.tap(); renderSettings(); });
   if ($("#pLockNow")) $("#pLockNow").onclick = lockNow;
+  $("#pFest").onchange = e => { savePrefs({ festivos: e.target.checked }); Haptic.tap(); };
   $("#pVib").onchange = e => { savePrefs({ vibrar: e.target.checked }, true); if (e.target.checked) Haptic.success(); };
   $("#pPushSalir").onchange = e => savePrefs({ pushSalir: e.target.checked }, true);
   $("#pPushSem").onchange = e => savePrefs({ pushSemanal: e.target.checked }, true);
