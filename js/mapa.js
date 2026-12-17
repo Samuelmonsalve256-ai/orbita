@@ -24,7 +24,7 @@
     "18": "amazonia", "86": "amazonia", "91": "amazonia", "94": "amazonia", "95": "amazonia", "97": "amazonia", "88": "insular" };
   const REG_COL = { caribe: "#f5c46b", pacifico: "#4fc9b9", orinoquia: "#a5dc7c", amazonia: "#3fb68a", insular: "#6cc3f2" };
   const REG_NAME = { andina: "Andina", caribe: "Caribe", pacifico: "Pacífico", orinoquia: "Orinoquía", amazonia: "Amazonía", insular: "Insular" };
-  function css() { const s = getComputedStyle(document.documentElement); const g = (n, d) => (s.getPropertyValue(n).trim() || d); return { acc: g("--acc", "#4f46e5"), acc2: g("--acc-2", "#7c3aed") }; }
+  function css() { const s = getComputedStyle(document.documentElement); const g = (n, d) => (s.getPropertyValue(n).trim() || d); return { acc: g("--map-acc", "#86bd12"), acc2: g("--map-acc2", "#151714"), land: g("--map-land", "#cdd8b0") }; }
 
   function create(canvas, overlay, geo, hexData) {
     if (!window.THREE || !THREE.OrbitControls) throw new Error("three");
@@ -41,7 +41,7 @@
 
     // ---------- Esfera ----------
     const globe = new THREE.Mesh(new THREE.SphereGeometry(R, 96, 96), new THREE.ShaderMaterial({
-      uniforms: { cA: { value: new THREE.Color("#f4f8ff") }, cB: { value: new THREE.Color("#cfdff9") }, cRim: { value: new THREE.Color("#dfe7ff") } },
+      uniforms: { cA: { value: new THREE.Color("#fafbf7") }, cB: { value: new THREE.Color("#dde1d4") }, cRim: { value: new THREE.Color("#eef0e6") } },
       vertexShader: "varying vec3 vN; void main(){ vN = normalize(normalMatrix*normal); gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.); }",
       fragmentShader: "uniform vec3 cA; uniform vec3 cB; uniform vec3 cRim; varying vec3 vN; void main(){ float l = clamp(dot(vN, normalize(vec3(-.45,.6,.65)))*.5+.5,0.,1.); vec3 c = mix(cB, cA, l); float rim = pow(1.-max(dot(vN, vec3(0.,0.,1.)),0.), 2.5); gl_FragColor = vec4(mix(c, cRim, rim*.35),1.); }"
     }));
@@ -65,10 +65,10 @@
     }
     hexMesh.instanceMatrix.needsUpdate = true; scene.add(hexMesh);
     function paintHex() {
-      const col = new THREE.Color(), acc = new THREE.Color(C.acc), white = new THREE.Color("#ffffff"), night = new THREE.Color("#0e1424");
+      const col = new THREE.Color(), acc = new THREE.Color(C.acc), white = new THREE.Color("#ffffff"), night = new THREE.Color("#0e100e");
       for (let i = 0; i < n; i++) {
         const d = geo.depts[H[i * 3 + 2]]; const reg = REGION[d.c] || "andina";
-        if (reg === "andina") col.copy(acc).lerp(white, .38); else col.set(REG_COL[reg]);
+        if (reg === "andina") col.set(C.land); else col.set(REG_COL[reg]);
         const v = ((parseInt(d.c, 10) * 37) % 9) / 9;      // leve variación por departamento
         col.lerp(white, v * .22);
         if (document.documentElement.dataset.theme === "dark") col.lerp(night, .42);
@@ -86,7 +86,7 @@
       v.multiplyScalar(R * 1.001); sea.push(v.x, v.y, v.z); }
     const seaG = new THREE.BufferGeometry(); seaG.setAttribute("position", new THREE.Float32BufferAttribute(sea, 3));
     const dotTex = (() => { const c = document.createElement("canvas"); c.width = c.height = 32; const x = c.getContext("2d"); x.fillStyle = "#fff"; x.beginPath(); x.arc(16, 16, 13, 0, 7); x.fill(); return new THREE.CanvasTexture(c); })();
-    const seaPts = new THREE.Points(seaG, new THREE.PointsMaterial({ color: new THREE.Color("#a9c3ee"), size: 0.0075, map: dotTex, transparent: true, alphaTest: .3, opacity: .7, depthWrite: false }));
+    const seaPts = new THREE.Points(seaG, new THREE.PointsMaterial({ color: new THREE.Color("#c3c9b6"), size: 0.0075, map: dotTex, transparent: true, alphaTest: .3, opacity: .7, depthWrite: false }));
     scene.add(seaPts);
 
     // Límites de departamentos
@@ -100,14 +100,14 @@
     const mun = geo.mun; const mp = new Float32Array(mun.length * 3);
     mun.forEach((m, i) => { const v = P(m[2], m[3], R * 1.003); mp[i * 3] = v.x; mp[i * 3 + 1] = v.y; mp[i * 3 + 2] = v.z; });
     const mg = new THREE.BufferGeometry(); mg.setAttribute("position", new THREE.BufferAttribute(mp, 3));
-    const mMat = new THREE.PointsMaterial({ color: new THREE.Color("#1e1b4b"), size: 0.005, map: dotTex, transparent: true, alphaTest: .3, opacity: 0, depthWrite: false });
+    const mMat = new THREE.PointsMaterial({ color: new THREE.Color("#151714"), size: 0.005, map: dotTex, transparent: true, alphaTest: .3, opacity: 0, depthWrite: false });
     const munPts = new THREE.Points(mg, mMat); scene.add(munPts);
     // Colores según el modo claro u oscuro
     function tonos() {
       const dark = document.documentElement.dataset.theme === "dark", u = globe.material.uniforms;
-      u.cA.value.set(dark ? "#222c47" : "#f4f8ff"); u.cB.value.set(dark ? "#0e1424" : "#cfdff9"); u.cRim.value.set(dark ? C.acc : "#dfe7ff");
-      seaPts.material.color.set(dark ? "#34466e" : "#a9c3ee"); borders.material.color.set(dark ? "#0b0f1a" : "#ffffff"); borders.material.opacity = dark ? .55 : .85;
-      mMat.color.set(dark ? "#c7d2fe" : "#1e1b4b");
+      u.cA.value.set(dark ? "#262a25" : "#fafbf7"); u.cB.value.set(dark ? "#0f110f" : "#dde1d4"); u.cRim.value.set(dark ? "#5c6b2a" : "#eef0e6");
+      seaPts.material.color.set(dark ? "#3b4137" : "#c3c9b6"); borders.material.color.set(dark ? "#0c0d0c" : "#ffffff"); borders.material.opacity = dark ? .55 : .85;
+      mMat.color.set(dark ? "#dbe9b0" : "#151714");
     }
     tonos();
 

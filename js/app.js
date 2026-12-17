@@ -90,8 +90,6 @@ const fBadge = f => f ? `<span class="fest-b">${ico("bandera")}${esc(f.n)}</span
 const TYPES = { cita: "Cita", compromiso: "Compromiso", viaje: "Viaje", llamada: "Llamada", personal: "Personal" };
 
 /* ───────────────────────── Preferencias ───────────────────────── */
-const COLORS = { indigo: ["#4f46e5", "#7c3aed", "Índigo"], azul: ["#2563eb", "#0ea5e9", "Azul"], esmeralda: ["#059669", "#10b981", "Esmeralda"], turquesa: ["#0d9488", "#06b6d4", "Turquesa"],
-  naranja: ["#ea580c", "#f59e0b", "Naranja"], rosa: ["#db2777", "#f43f5e", "Rosa"], violeta: ["#7c3aed", "#c026d3", "Violeta"], grafito: ["#334155", "#64748b", "Grafito"] };
 const DOR = { n: "Doradal", d: "05", lat: 5.899, lon: -74.716, sub: "Puerto Triunfo" };
 const DEF_PREFS = { nombre: "Samuel Rich", home: { name: "Bogotá D.C.", dept: "11", lat: 4.711, lon: -74.072 }, color: "indigo", fuente: "jakarta", lugares: [DOR],
   texto: "normal", sonido: true, volumen: 0.6, anim: "completas", aviso60: true, aviso15: true, avisoSistema: false, horaResumen: "10:00", pushDiario: true, pushAntes: true, avisoAntes: 30 };
@@ -102,16 +100,16 @@ if (!PREFS.v22) { if (!PREFS.horaResumen || PREFS.horaResumen === "06:30") PREFS
 /* Apariencia: automática (como el iPhone), clara u oscura */
 const darkMQ = matchMedia("(prefers-color-scheme: dark)");
 const temaActual = () => (PREFS.apariencia || "auto") === "auto" ? (darkMQ.matches ? "dark" : "light") : PREFS.apariencia === "oscuro" ? "dark" : "light";
-const mixHex = (a, b, t) => { const p = x => [1, 3, 5].map(i => parseInt(x.slice(i, i + 2), 16)); const A = p(a), B = p(b); return "#" + A.map((v, i) => Math.round(v + (B[i] - v) * t).toString(16).padStart(2, "0")).join(""); };
 darkMQ.addEventListener && darkMQ.addEventListener("change", () => { if ((PREFS.apariencia || "auto") === "auto") applyPrefs(); });
 function applyPrefs() {
   const h = document.documentElement;
   const tema = temaActual(), dark = tema === "dark";
   if (h.dataset.theme && h.dataset.theme !== tema) { h.classList.add("theme-fade"); setTimeout(() => h.classList.remove("theme-fade"), 450); }
   h.dataset.theme = tema;
-  const mt = document.querySelector('meta[name="theme-color"]'); if (mt) mt.content = dark ? "#0a0c13" : "#f3f5fb";
-  const c = COLORS[PREFS.color] || COLORS.indigo; h.style.setProperty("--acc", dark ? mixHex(c[0], "#ffffff", .22) : c[0]); h.style.setProperty("--acc-2", dark ? mixHex(c[1], "#ffffff", .18) : c[1]);
-  h.dataset.fuente = PREFS.fuente; h.dataset.texto = PREFS.texto; h.dataset.anim = PREFS.anim;
+  const mt = document.querySelector('meta[name="theme-color"]'); if (mt) mt.content = dark ? "#0c0d0c" : "#f1f2ee";
+  h.style.removeProperty("--acc"); h.style.removeProperty("--acc-2"); delete h.dataset.fuente;
+  const tb = $("#temaBtn"); if (tb) { tb.querySelector("use").setAttribute("href", dark ? "#i-sol" : "#i-luna"); tb.title = dark ? "Modo claro" : "Modo oscuro"; tb.setAttribute("aria-label", dark ? "Cambiar a modo claro" : "Cambiar a modo oscuro"); }
+  h.dataset.texto = PREFS.texto; h.dataset.anim = PREFS.anim;
   $("#greetName").textContent = PREFS.nombre || "Samuel Rich";
   $("#userName").textContent = PREFS.nombre || "Samuel Rich";
   $("#avatar").textContent = (PREFS.nombre || "SR").split(/\s+/).map(w => w[0]).slice(0, 2).join("").toUpperCase();
@@ -1384,7 +1382,7 @@ async function startMap() {
     MAP.setHome(homeLoc());
     $("#mzIn").onclick = () => MAP.zoom(.6); $("#mzOut").onclick = () => MAP.zoom(1.6);
     $("#mvAll").onclick = () => { MAP.view(); closeTip(); };
-    $("#mapBox").insertAdjacentHTML("beforeend", `<div class="legend-reg" aria-label="Regiones">${MAP.regions().map(r => `<span><i style="--c:${r.c || "color-mix(in srgb,var(--acc) 62%,#fff)"}"></i>${r.n}</span>`).join("")}</div>`);
+    $("#mapBox").insertAdjacentHTML("beforeend", `<div class="legend-reg" aria-label="Regiones">${MAP.regions().map(r => `<span><i style="--c:${r.c || "var(--map-land)"}"></i>${r.n}</span>`).join("")}</div>`);
     $("#mHome").onclick = () => { const h = homeLoc(); MAP.flyTo(h.lat, h.lon, 1.5); };
     $("#mFit").onclick = () => fitMonth();
     makeCombo($("#mapSearchBox"), $("#mapSearch"), p => { MAP.flyTo(p.lat, p.lon, 1.4); syncMapClear(); setTimeout(() => showTip(p, MAP.screenOf(p.lat, p.lon)), reduceMotion() ? 30 : 950); });
@@ -1440,7 +1438,7 @@ $("#mapPrev").addEventListener("click", () => { mapM = new Date(mapM.getFullYear
 $("#mapNext").addEventListener("click", () => { mapM = new Date(mapM.getFullYear(), mapM.getMonth() + 1, 1); renderMapPanel(); });
 let tipEl = null;
 function closeTip() { if (!tipEl) return; const t = tipEl; tipEl = null; t.classList.add("out"); setTimeout(() => t.remove(), 180); }
-document.addEventListener("keydown", e => { if (e.key !== "Escape") return; if (tipEl) closeTip(); const cp = $("#colorPop"); if (cp && !cp.hidden) cp.hidden = true; });
+document.addEventListener("keydown", e => { if (e.key !== "Escape") return; if (tipEl) closeTip(); });
 /* Botón para borrar una búsqueda */
 function addClear(input, onClear) {
   const b = document.createElement("button"); b.type = "button"; b.className = "in-clear"; b.setAttribute("aria-label", "Borrar búsqueda"); b.innerHTML = ico("x"); b.hidden = !input.value;
@@ -1839,15 +1837,11 @@ function hideSplash() {
 setTimeout(hideSplash, 3200);   // por si algo tarda
 
 /* ───────────────────────── AJUSTES ───────────────────────── */
-const FONTS = [["jakarta", "Jakarta", "La misma de Traspasos", "'Plus Jakarta Sans'"], ["moderna", "Moderna", "Sora + Inter", "'Sora'"], ["tecnica", "Técnica", "Space Grotesk + IBM Plex", "'Space Grotesk'"]];
-function swatchesHTML(big) { return `<div class="swatches ${big ? "big" : ""}">${Object.entries(COLORS).map(([k, c]) => `<button type="button" class="swatch" data-color="${k}" aria-pressed="${PREFS.color === k}" style="--a:${c[0]};--b:${c[1]}"><i>${PREFS.color === k ? ico("check") : ""}</i>${c[2]}</button>`).join("")}</div>`; }
-function bindSwatches(root) { root.querySelectorAll("[data-color]").forEach(b => b.onclick = () => { savePrefs({ color: b.dataset.color }); Sfx.play("toque"); if (!$("#colorPop").hidden) $("#swatchesPop").innerHTML = swatchesHTML(), bindSwatches($("#swatchesPop")); }); }
-$("#colorBtn").addEventListener("click", e => { e.stopPropagation(); const p = $("#colorPop"); p.hidden = !p.hidden; if (!p.hidden) { $("#swatchesPop").innerHTML = swatchesHTML(); bindSwatches($("#swatchesPop")); Sfx.play("abrir"); } });
-document.addEventListener("click", e => { const p = $("#colorPop"); if (!p.hidden && !p.contains(e.target) && e.target !== $("#colorBtn")) p.hidden = true; });
+$("#temaBtn").addEventListener("click", () => { savePrefs({ apariencia: temaActual() === "dark" ? "claro" : "oscuro" }); Sfx.play("toque"); if (location.hash.startsWith("#ajustes")) renderSettings(); });
 /* Ajustes por categorías: una lista corta; cada una abre su pantalla */
 const SETCATS = {
   perfil: ["Perfil y lugares", "perfil", ["s-perfil"]],
-  apariencia: ["Apariencia", "paleta", ["s-apariencia", "s-tipo"]],
+  apariencia: ["Apariencia", "paleta", ["s-apariencia"]],
   sonido: ["Sonido y movimiento", "sonido", ["s-sonido"]],
   seguridad: ["Seguridad", "candado", ["s-seg"]],
   avisos: ["Notificaciones", "campana", ["s-avisos"]],
@@ -1861,7 +1855,7 @@ function setResumen(k) {
   const H = homeLoc();
   return {
     perfil: `${PREFS.nombre || "Sin nombre"} · ${H.name}`,
-    apariencia: `${{ auto: "Automático", claro: "Claro", oscuro: "Oscuro" }[PREFS.apariencia || "auto"] || "Automático"} · ${(COLORS[PREFS.color] || [])[2] || "Índigo"} · ${(FONTS.find(f => f[0] === PREFS.fuente) || FONTS[0])[1]}`,
+    apariencia: `${{ auto: "Automático", claro: "Claro", oscuro: "Oscuro" }[PREFS.apariencia || "auto"] || "Automático"} · Texto ${PREFS.texto === "grande" ? "grande" : "normal"}`,
     sonido: `Sonidos ${PREFS.sonido !== false ? "activados" : "apagados"} · vibración ${PREFS.vibrar !== false ? "activada" : "apagada"}`,
     seguridad: LOCK ? `Bloqueo activado${LOCK.cred ? " con " + bioNombre() : " con PIN"}` : "Sin bloqueo",
     avisos: pushEstado === "on" ? "Activadas en este dispositivo" : "Desactivadas en este dispositivo",
@@ -1898,10 +1892,7 @@ function renderSettings() {
   <div class="card set-sec" id="s-apariencia"><div class="card-h"><div class="sec-t">Apariencia</div></div>
     <div class="ap-pick">${[["auto", "Automático", "a"], ["claro", "Claro", "l"], ["oscuro", "Oscuro", "d"]].map(([k, n, c]) => `<button type="button" class="ap-opt" data-apar="${k}" aria-pressed="${(PREFS.apariencia || "auto") === k}"><span class="ap-prev ${c}"><i></i><i></i><i></i></span>${n}</button>`).join("")}</div>
     <p class="dim" style="font-size:.84rem;margin:10px 0 14px">Automático sigue al iPhone o al Mac: claro de día, oscuro de noche si así lo tienes configurado.</p>
-    <div class="ef-lbl" style="margin-bottom:8px">Color de acento</div>${swatchesHTML(true)}</div>
-  <div class="card set-sec" id="s-tipo"><div class="card-h"><div class="sec-t">Tipografía</div></div>
-    <div class="fonts">${FONTS.map(([k, n, d, f]) => `<button type="button" class="font-opt" data-fuente="${k}" aria-pressed="${PREFS.fuente === k}"><div class="aa" style="font-family:${f},sans-serif">Aa ${n}</div><span>${d}</span></button>`).join("")}</div>
-    <div class="set-row" style="margin-top:10px"><div class="l"><b>Tamaño del texto</b><span>Más grande se lee mejor en el iPhone.</span></div><div class="r"><div class="seg"><button type="button" data-texto="normal" aria-pressed="${PREFS.texto === "normal"}">Normal</button><button type="button" data-texto="grande" aria-pressed="${PREFS.texto === "grande"}">Grande</button></div></div></div>
+    <div class="set-row"><div class="l"><b>Tamaño del texto</b><span>Más grande se lee mejor en el iPhone.</span></div><div class="r"><div class="seg"><button type="button" data-texto="normal" aria-pressed="${PREFS.texto === "normal"}">Normal</button><button type="button" data-texto="grande" aria-pressed="${PREFS.texto === "grande"}">Grande</button></div></div></div>
   </div>
   <div class="card set-sec" id="s-sonido"><div class="card-h"><div class="sec-t">Sonidos y animación</div></div>
     <div class="set-row"><div class="l"><b>Sonidos de acciones</b><span>Al guardar, completar, borrar, recibir respuestas y alertas.</span></div><div class="r">${sw("pSnd", PREFS.sonido)}</div></div>
@@ -1950,8 +1941,6 @@ function renderSettings() {
   $("#pHome").onclick = openHomeSheet;
   makeCombo($("#pPlaceBox"), $("#pPlace"), p => { savePlace(p); renderSettings(); toast(p.n + " quedó en tus lugares.", "ok", "guardar"); });
   $$("#settings [data-rmplace]").forEach(b => b.onclick = () => { const l = (PREFS.lugares || []).slice(); l.splice(+b.dataset.rmplace, 1); savePrefs({ lugares: l }); Sfx.play("borrar"); });
-  bindSwatches($("#settings"));
-  $$("#settings [data-fuente]").forEach(b => b.onclick = () => { savePrefs({ fuente: b.dataset.fuente }); Sfx.play("toque"); });
   $$("#settings [data-texto]").forEach(b => b.onclick = () => { savePrefs({ texto: b.dataset.texto }); Sfx.play("toque"); });
   $$("#settings [data-anim]").forEach(b => b.onclick = () => { savePrefs({ anim: b.dataset.anim }); Sfx.play("toque"); });
   $("#pSnd").onchange = e => { savePrefs({ sonido: e.target.checked }, true); if (e.target.checked) Sfx.play("completar"); };

@@ -1,12 +1,12 @@
 <!doctype html>
-<html lang="es" data-fuente="jakarta">
+<html lang="es">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
 <title>CRONOVA</title>
 <meta name="description" content="CRONOVA · Agenda inteligente: citas, rutas por Colombia y asistente con IA.">
-<meta name="theme-color" content="#f3f5fb">
-<script>try{var p=JSON.parse(localStorage.getItem("cronova.prefs")||"{}"),a=p.apariencia||"auto",d=a==="oscuro"||(a==="auto"&&matchMedia("(prefers-color-scheme: dark)").matches);document.documentElement.dataset.theme=d?"dark":"light";if(d)document.querySelector('meta[name="theme-color"]').content="#0a0c13";}catch(e){}</script>
+<meta name="theme-color" content="#f1f2ee">
+<script>try{var p=JSON.parse(localStorage.getItem("cronova.prefs")||"{}"),a=p.apariencia||"auto",d=a==="oscuro"||(a==="auto"&&matchMedia("(prefers-color-scheme: dark)").matches);document.documentElement.dataset.theme=d?"dark":"light";if(d)document.querySelector('meta[name="theme-color"]').content="#0c0d0c";}catch(e){}</script>
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -17,21 +17,19 @@
 <link rel="icon" type="image/svg+xml" href="img/cronova-logo.svg">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Sora:wght@400;600;700&family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&family=IBM+Plex+Sans:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Space+Grotesk:wght@500;600;700&display=swap">
 <link rel="stylesheet" href="css/cronova.css">
 <script>
-  // Aplica tema, tipografía y tamaño antes de pintar (sin parpadeo).
+  // Tamaño de texto y animación antes de pintar (sin parpadeo).
   try{ var p = JSON.parse(localStorage.getItem("cronova.prefs")||"{}"); var h=document.documentElement;
-    var C={indigo:["#4f46e5","#7c3aed"],azul:["#2563eb","#0ea5e9"],esmeralda:["#059669","#10b981"],turquesa:["#0d9488","#06b6d4"],naranja:["#ea580c","#f59e0b"],rosa:["#db2777","#f43f5e"],violeta:["#7c3aed","#c026d3"],grafito:["#334155","#64748b"]}[p.color||"indigo"];
-    if(C){ h.style.setProperty("--acc",C[0]); h.style.setProperty("--acc-2",C[1]); }
-    if(p.fuente) h.dataset.fuente=p.fuente; if(p.texto) h.dataset.texto=p.texto; if(p.anim) h.dataset.anim=p.anim; }catch(e){}
+    if(p.texto) h.dataset.texto=p.texto; if(p.anim) h.dataset.anim=p.anim; }catch(e){}
 </script>
 </head>
 <body>
 
 <!-- Iconos (se usan con <use href="#i-…">) -->
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
-  <symbol id="logo-w" viewBox="0 0 64 64"><path d="M47 16.5A22 22 0 1 0 47 47.5" fill="none" stroke="#fff" stroke-width="9" stroke-linecap="round"/><circle cx="49" cy="32" r="5.5" fill="#FFD27A"/></symbol>
+  <symbol id="logo-w" viewBox="0 0 64 64"><path d="M47 16.5A22 22 0 1 0 47 47.5" fill="none" stroke="#fff" stroke-width="9" stroke-linecap="round"/><circle cx="49" cy="32" r="5.5" fill="#c8f03c"/></symbol>
 <symbol id="i-inicio" viewBox="0 0 24 24"><rect x="3" y="3" width="7.5" height="9" rx="2.2"/><rect x="13.5" y="3" width="7.5" height="5.5" rx="2.2"/><rect x="13.5" y="11.5" width="7.5" height="9.5" rx="2.2"/><rect x="3" y="15" width="7.5" height="6" rx="2.2"/></symbol>
   <symbol id="i-agenda" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="16.5" rx="3.5"/><path d="M3 9.5h18M8 2.5v4M16 2.5v4"/><circle cx="8" cy="14" r=".6"/><circle cx="12" cy="14" r=".6"/><circle cx="16" cy="14" r=".6"/></symbol>
   <symbol id="i-mapa" viewBox="0 0 24 24"><path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0113 0c0 5.4-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.4"/></symbol>
@@ -94,7 +92,7 @@
 <!-- ===================== PANTALLA DE INICIO ===================== -->
 <div class="splash" id="splash" aria-hidden="true">
   <div class="sp-c">
-    <div class="sp-tile"><svg viewBox="0 0 64 64"><path class="sp-arc" pathLength="100" d="M47 16.5A22 22 0 1 0 47 47.5" fill="none" stroke="#fff" stroke-width="9" stroke-linecap="round"/><circle class="sp-dot" cx="49" cy="32" r="5.5" fill="#FFD27A"/><circle class="sp-ring" cx="49" cy="32" r="5.5" fill="none" stroke="#FFD27A" stroke-width="1.5"/></svg></div>
+    <div class="sp-tile"><svg viewBox="0 0 64 64"><path class="sp-arc" pathLength="100" d="M47 16.5A22 22 0 1 0 47 47.5" fill="none" stroke="#fff" stroke-width="9" stroke-linecap="round"/><circle class="sp-dot" cx="49" cy="32" r="5.5" fill="#c8f03c"/><circle class="sp-ring" cx="49" cy="32" r="5.5" fill="none" stroke="#FFD27A" stroke-width="1.5"/></svg></div>
     <div class="sp-word"><span style="--i:0">C</span><span style="--i:1">R</span><span style="--i:2">O</span><span style="--i:3">N</span><span style="--i:4">O</span><span style="--i:5">V</span><span style="--i:6">A</span></div>
     <div class="sp-tag">Tu tiempo, bajo control.</div>
     <div class="sp-bar"><i></i></div>
@@ -105,7 +103,7 @@
 <!-- ===================== INGRESO ===================== -->
 <div class="login" id="login" hidden>
   <form class="login-card" id="loginForm" autocomplete="on">
-    <div class="tile"><svg viewBox="0 0 64 64" aria-hidden="true"><path class="c-arc" pathLength="100" d="M47 16.5A22 22 0 1 0 47 47.5" fill="none" stroke="#fff" stroke-width="9" stroke-linecap="round"/><circle class="c-dot" cx="49" cy="32" r="5.5" fill="#FFD27A"/></svg></div>
+    <div class="tile"><svg viewBox="0 0 64 64" aria-hidden="true"><path class="c-arc" pathLength="100" d="M47 16.5A22 22 0 1 0 47 47.5" fill="none" stroke="#fff" stroke-width="9" stroke-linecap="round"/><circle class="c-dot" cx="49" cy="32" r="5.5" fill="#c8f03c"/></svg></div>
     <h1>CRONOVA</h1>
     <p class="tagline">Tu tiempo, bajo control.</p>
     <label class="field"><span>Correo</span><input class="in" id="lEmail" type="email" autocomplete="username" required></label>
@@ -127,11 +125,10 @@
     <span class="pill clock-pill"><span class="clock" id="clock">--:--</span></span>
     <button type="button" class="pill" id="syncPill" data-estado="off" title="Toca para sincronizar"><span class="dot"></span><span id="syncTxt">Nube</span></button>
     <a class="hdr-btn ia-btn" href="#asistente" aria-label="Asistente IA" title="Asistente IA"><svg class="ico"><use href="#i-ia"/></svg></a>
-    <button type="button" class="hdr-btn" id="colorBtn" aria-label="Cambiar el color" title="Cambiar el color"><span class="bolita"></span></button>
+    <button type="button" class="hdr-btn" id="temaBtn" aria-label="Cambiar a modo oscuro" title="Modo oscuro"><svg class="ico tema-i"><use href="#i-luna"/></svg></button>
     <button class="btn primary" id="newBtnTop" type="button"><svg class="ico"><use href="#i-plus"/></svg>Nueva cita</button>
   </div>
 </header>
-<div class="pop" id="colorPop" role="dialog" aria-label="Color" hidden><div class="pop-t">Color de CRONOVA</div><div class="swatches" id="swatchesPop"></div></div>
 
 <div class="layout">
   <!-- ===================== MENÚ ===================== -->
