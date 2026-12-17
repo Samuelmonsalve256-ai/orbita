@@ -1721,3 +1721,42 @@ button, a, label, input, select, textarea{ -webkit-tap-highlight-color:transpare
 }
 .dl-b{ container-type:inline-size; }
 @container (max-width:46px){ .dl-b span{ display:none; } }
+
+/* ════════════════════════════════════════════════════════════════════════════
+   LIMPIEZA · menos cajas, sin repeticiones
+   ════════════════════════════════════════════════════════════════════════════ */
+/* Tu día, ahora dentro de "Agenda de hoy" */
+#hoyLine:empty{ display:none; }
+#hoyLine .dl{ margin:0 0 14px; padding:0; border:0; box-shadow:none; background:transparent; max-width:none; }
+#hoyLine .dl-h{ margin-bottom:7px; }
+
+/* Tu mes: una línea en vez de tres cajitas */
+.mc-line{ display:flex; flex-wrap:wrap; gap:6px 16px; padding-top:12px; border-top:1px solid var(--border); font-size:.84rem; color:var(--text2); }
+.mc-line span{ display:inline-flex; align-items:center; gap:6px; white-space:nowrap; }
+.mc-line i{ width:8px; height:8px; border-radius:50%; background:var(--c); }
+.mc-line b{ color:var(--text); font-weight:800; font-variant-numeric:tabular-nums; }
+.mc-line .ok{ --c:var(--ok); } .mc-line .no{ --c:var(--bad); } .mc-line .pe{ --c:var(--border2); }
+.mes-card{ gap:12px; }
+
+/* Agenda: números del mes en una línea */
+.mh-line{ display:flex; flex-wrap:wrap; align-items:baseline; gap:6px 18px; font-size:.9rem; color:var(--text2); }
+.mh-line span{ white-space:nowrap; }
+.mh-line b{ font-family:var(--f-display); font-size:1.05rem; font-weight:800; color:var(--text); font-variant-numeric:tabular-nums; margin-right:2px; }
+.mh-line .ok b{ color:var(--ok); } .mh-line .bad b{ color:var(--bad); } .mh-line .fest b{ color:var(--fest); }
+.mh-line em{ font-style:normal; color:var(--text3); }
+.month-hero{ gap:12px; }
+
+/* Calendario: lo cumplido, discreto */
+.day .ev-ok{ display:inline-flex; align-items:center; gap:3px; align-self:flex-start; font-size:.7rem; font-weight:800; color:var(--ok); padding:1px 6px 1px 4px; border-radius:6px; background:color-mix(in srgb,var(--ok) 9%,transparent); }
+.day .ev-ok .ico{ width:11px; height:11px; stroke-width:3; }
+@media (max-width:660px){
+  .day .ev-ok{ font-size:0; gap:0; padding:0; width:100%; height:5px; border-radius:3px; background:color-mix(in srgb,var(--ok) 45%,transparent); }
+  .day .ev-ok .ico{ display:none; }
+}
+
+/* Recordatorio con Inicio abierto: pulso suave en la tarjeta en vez de aviso flotante */
+.next.ping{ animation:nextPing 1.4s var(--out) 2; }
+@keyframes nextPing{ 0%{ box-shadow:inset 4px 0 0 var(--c,var(--acc)), 0 0 0 0 color-mix(in srgb,#f59e0b 45%,transparent); } 70%{ box-shadow:inset 4px 0 0 var(--c,var(--acc)), 0 0 0 12px color-mix(in srgb,#f59e0b 0%,transparent); } 100%{ box-shadow:inset 4px 0 0 var(--c,var(--acc)), var(--sh-1); } }
+#v-inicio > div:empty{ display:none; }
+.rail{ margin-left:52px; }
+.rail .hr{ left:-54px; width:46px; white-space:nowrap; font-size:.66rem; }

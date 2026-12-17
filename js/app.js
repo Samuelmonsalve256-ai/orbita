@@ -19,9 +19,9 @@ const DOWS = ["lun","mar","mié","jue","vie","sáb","dom"];
 const fmtDay = d => d.toLocaleDateString("es-CO", { weekday: "long", day: "numeric", month: "long" });
 const fmtDayY = d => d.toLocaleDateString("es-CO", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
 const fmtShort = d => d.toLocaleDateString("es-CO", { weekday: "short", day: "numeric", month: "short" }).replace(/\./g, "");
-const fmtTime = t => { if (!t) return "Todo el día"; const [h, m] = t.split(":").map(Number); return ((h % 12) || 12) + ":" + pad(m) + (h >= 12 ? " p. m." : " a. m."); };
+const fmtTime = t => { if (!t) return "Todo el día"; const [h, m] = t.split(":").map(Number); return ((h % 12) || 12) + ":" + pad(m) + (h === 12 && !m ? " m." : h >= 12 ? " p. m." : " a. m."); };
 const finDe = (t, min) => { const [h, m] = String(t || "0:0").split(":").map(Number); const x = ((h * 60 + m + (Number(min) || 60)) % 1440 + 1440) % 1440; return fmtTime(pad(Math.floor(x / 60)) + ":" + pad(x % 60)); };
-const horaCorta = t => { if (!t) return ""; const [h, m] = t.split(":").map(Number); return ((h % 12) || 12) + (m ? ":" + pad(m) : "") + (h >= 12 ? "pm" : "am"); };
+const horaCorta = t => { if (!t) return ""; const [h, m] = t.split(":").map(Number); return ((h % 12) || 12) + (m ? ":" + pad(m) : "") + (h === 12 && !m ? " m." : h >= 12 ? " p. m." : " a. m."); };
 const horaBloque = t => { if (!t) return "—"; const [h, m] = t.split(":").map(Number); return `${(h % 12) || 12}:${pad(m)}<small class="ap">${h >= 12 ? "p. m." : "a. m."}</small>`; };
 const fmtClock = d => { const h = d.getHours(); return ((h % 12) || 12) + ":" + pad(d.getMinutes()); };
 const fmtDur = min => { min = Math.round(min); if (min < 60) return min + " min"; const h = Math.floor(min / 60), m = min % 60; return h + " h" + (m ? " " + m + " min" : ""); };
@@ -589,7 +589,7 @@ let lastDay = TODAY();
 function tickClock() {
   const n = NOW();
   $("#greetWord").textContent = greetWord(n);
-  $("#clock").innerHTML = fmtClock(n) + `<small>${pad(n.getSeconds())} ${n.getHours() >= 12 ? "p. m." : "a. m."}</small>`;
+  const ck = fmtClock(n) + `<small>${n.getHours() === 12 && !n.getMinutes() ? "m." : n.getHours() >= 12 ? "p. m." : "a. m."}</small>`; if ($("#clock").innerHTML !== ck) $("#clock").innerHTML = ck;
   const dl = fmtDayY(n); $("#todayLine").innerHTML = esc(dl[0].toUpperCase() + dl.slice(1)) + `<span class="left"> · quedan ${daysLeftYear()} días del año</span>`;
   if (current === "inicio") updateCountdown();
   if (TODAY() !== lastDay) { lastDay = TODAY(); if (calM < minMonth()) calM = minMonth(); if (isPastDay(selDay)) selDay = TODAY(); renderAll(); }
@@ -708,11 +708,7 @@ function mesCard(now, ms) {
     <div class="mc-top"><div class="mc-ring">${ringSVG(pct)}<div class="mc-pct"><b>${pct == null ? "—" : pct}</b>${pct == null ? "" : "<small>%</small>"}</div></div>
       <div class="mc-txt"><span class="mc-k">${cap1(MONTHS[now.getMonth()])} · asistencia</span><b>${fraseMes(pct, closed)}</b>
         <span class="mc-prog"><i style="width:${Math.round(dia / dim * 100)}%"></i></span><small>Día ${dia} de ${dim} · quedan ${dim - dia} ${dim - dia === 1 ? "día" : "días"}</small></div></div>
-    <div class="mc-stats">
-      <span class="mc-s ok">${ico("check")}<b>${ms.ok}</b><em>${ms.ok === 1 ? "cumplida" : "cumplidas"}</em></span>
-      <span class="mc-s no">${ico("x")}<b>${ms.no}</b><em>${ms.no === 1 ? "no asistida" : "no asistidas"}</em></span>
-      <span class="mc-s pe">${ico("reloj")}<b>${ms.fut + ms.pend}</b><em>${ms.fut + ms.pend === 1 ? "pendiente" : "pendientes"}</em></span>
-    </div>
+    <div class="mc-line"><span class="ok"><i></i><b>${ms.ok}</b> ${ms.ok === 1 ? "cumplida" : "cumplidas"}</span><span class="no"><i></i><b>${ms.no}</b> no ${ms.no === 1 ? "asistida" : "asistidas"}</span><span class="pe"><i></i><b>${ms.fut + ms.pend}</b> ${ms.fut + ms.pend === 1 ? "pendiente" : "pendientes"}</span></div>
     <span class="mc-go">Ver reportes ${ico("der")}</span></a>`;
 }
 /* El tono del día: una frase cálida según el día, los festivos y cómo vas */
@@ -735,7 +731,7 @@ function vibeDia(now, tdy, rest) {
 }
 /* Tu día en una línea: franja de horas con tus citas como bloques y la marca de "ahora" */
 const hNum = t => { const [h, m] = t.split(":").map(Number); return h + m / 60; };
-const hCorta = h => `${(h % 12) || 12} ${h < 12 || h === 24 ? "a. m." : "p. m."}`;
+const hCorta = h => h === 12 ? "12 m." : `${(h % 12) || 12} ${h < 12 || h === 24 ? "a. m." : "p. m."}`;
 function dayLine(tdy, now) {
   const timed = tdy.filter(e => e.time).sort((x, y) => x.time.localeCompare(y.time)), allDay = tdy.filter(e => !e.time);
   let a = 6, b = 22;
@@ -787,7 +783,7 @@ function renderInicio() {
     : `Te ${restantes.length === 1 ? "queda" : "quedan"} <b>${restantes.length}</b> ${restantes.length === 1 ? "compromiso" : "compromisos"} hoy. El próximo: <b>${esc(restantes[0].title)}</b>${restantes[0].time ? " a las " + fmtTime(restantes[0].time) : "."}`;
   const ms = monthStats(y, mo); const closed = ms.ok + ms.no;
   const vb = vibeDia(now, tdy, restantes);
-  $("#hero").innerHTML = `<div class="hero-l"><span class="hero-tag" style="--c:${vb.c}">${ico(vb.i)}${esc(vb.tag)}</span><h1>${esc(vb.t)}</h1><p>${frase}</p>${dayLine(tdy, now)}</div>
+  $("#hero").innerHTML = `<div class="hero-l"><span class="hero-tag" style="--c:${vb.c}">${ico(vb.i)}${esc(vb.tag)}</span><h1>${esc(vb.t)}</h1><p>${frase}</p></div>
     ${mesCard(now, ms)}`;
   // Cierre del día (desde las 7 p. m.)
   const ci = cierreDia(now, tdy);
@@ -803,9 +799,6 @@ function renderInicio() {
   $("#confirmBox").innerHTML = pend.length ? `<div class="confirm card"><div class="cf-h">${ico("alerta")}<div><b>${pend.length === 1 ? "1 cita sin confirmar" : pend.length + " citas sin confirmar"}</b><span>Ya pasaron. Dime si asististe para llevar tu registro al día.</span></div></div>
     ${pend.slice(0, 4).map(e => `<div class="cf-row"><div class="cf-ev" data-open="${esc(e.id)}"><b>${esc(e.title)}</b><span>${esc(cap1(relDayPast(e.date)))} · ${fmtTime(e.time)}</span></div><div class="cf-act"><button class="btn sm ok" data-done="${esc(e.id)}">${ico("check")}Sí asistí</button><button class="btn sm danger" data-missed="${esc(e.id)}">${ico("x")}No asistí</button></div></div>`).join("")}
     ${pend.length > 4 ? `<a class="btn sm ghost" href="#agenda">Ver las ${pend.length - 4} restantes</a>` : ""}</div>` : "";
-  // Tu semana
-  $("#weekStrip").innerHTML = Array.from({ length: 7 }, (_, i) => { const d = new Date(y, mo, now.getDate() + i); const ds = ymd(d); const ev = onDay(ds); const fe = festivo(ds);
-    return `<button type="button" class="ws ${i === 0 ? "today" : ""} ${fe ? "fest" : ""}" data-goday="${ds}" aria-label="${esc(fmtDay(d))}${fe ? ", festivo: " + esc(fe.n) : ""}: ${ev.length} eventos" ${fe ? `title="${esc(fe.n)}"` : ""}><span class="wd">${i === 0 ? "Hoy" : DOWS[(d.getDay() + 6) % 7]}</span><span class="wn">${d.getDate()}</span><span class="dots">${ev.slice(0, 4).map(e => `<i style="--c:${dotColor(e)}"></i>`).join("")}</span><span class="cnt">${fe ? "Festivo" : ev.length ? ev.length + (ev.length === 1 ? " cita" : " citas") : "libre"}</span></button>`; }).join("");
   // Avisos de ruta (solo si hay)
   const pu = puentesProximos(14)[0];
   $("#banners").innerHTML = (pu ? `<button type="button" class="banner fest-ban" data-goday="${pu.ds}"><span class="fb-ico">${ico("bandera")}</span><div class="x"><b>${pu.tipo === "santa" ? "Semana Santa" : "Puente festivo"}</b> · ${esc(cap1(fCorto(pu.desde)))} a ${esc(fCorto(pu.hasta))}${pu.tipo === "puente" ? " · " + esc(pu.f.n) : ""}<span>${(() => { const n = sorted().filter(e => e.date >= ymd(pu.desde) && e.date <= ymd(pu.hasta)).length; return n ? n + (n === 1 ? " cita agendada en esos días" : " citas agendadas en esos días") : "Días libres para descansar o viajar"; })()}</span></div>${ico("der")}</button>` : "")
@@ -823,13 +816,13 @@ function renderInicio() {
       <div class="meta-row"><span>${ico("agenda")}${esc(cap1(relDay(nextEv.date) || fmtDay(evStart(nextEv))))}</span><span>${ico("reloj")}${fmtTime(nextEv.time)}</span>${L ? `<span>${ico("pin")}${esc(locLabel(L))}${nextEv.place ? " · " + esc(nextEv.place) : ""}</span>` : ""}</div>
       <div class="count2" id="countdown" role="timer"></div>
       <div id="nextTrip"></div>
-      <div class="actions">${L && !sameLoc(L, homeLoc()) ? `<a class="btn sm waze" href="${wazeUrl(L)}" target="_blank" rel="noopener">${ico("nav")}Cómo llegar</a>` : nextEv.place ? `<a class="btn sm" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(nextEv.place + (L ? ", " + L.name : ""))}" target="_blank" rel="noopener">${ico("nav")}Cómo llegar</a>` : ""}<button class="btn sm ok" data-done="${esc(nextEv.id)}">${ico("check")}Cumplida</button><button class="btn sm ghost" data-edit="${esc(nextEv.id)}">${ico("edit")}Editar</button></div>`;
-    lastCd = ""; updateCountdown();
+      <div class="actions">${comoLlegar(nextEv, L, "btn sm")}<button class="btn sm ok" data-done="${esc(nextEv.id)}">${ico("check")}Cumplida</button><button class="btn sm ghost" data-edit="${esc(nextEv.id)}">${ico("edit")}Editar</button></div>`;
+    updateCountdown();
     if (L && !sameLoc(L, homeLoc())) {
       const key = nextEv.id + rKey(homeLoc(), L);
       const paint = r => { const box = $("#nextTrip"); if (!box || !r) return;
         const leave = new Date(evStart(nextEv).getTime() - (r.min + 15) * 6e4);
-        box.innerHTML = `<div class="trip">${ico(r.src === "vuelo" ? "avion" : "carro")}<span>Desde tu casa: <b>${tripText(r)}</b></span>${r.src !== "vuelo" && nextEv.time ? `<span>· ${PREFS.pushSalir !== false && "Notification" in window && Notification.permission === "granted" ? "te aviso para salir a las" : "sal a las"} <b>${fmtClock(leave)} ${leave.getHours() >= 12 ? "p. m." : "a. m."}</b>${ymd(leave) !== nextEv.date ? " (" + fmtShort(leave) + ")" : ""}</span>` : ""}</div>`; };
+        box.innerHTML = `<div class="trip">${ico(r.src === "vuelo" ? "avion" : "carro")}<span>Desde tu casa: <b>${tripText(r)}</b></span>${r.src !== "vuelo" && nextEv.time ? `<span>· ${salirTxt()} <b>${fmtClock(leave)} ${leave.getHours() >= 12 ? "p. m." : "a. m."}</b>${ymd(leave) !== nextEv.date ? " (" + fmtShort(leave) + ")" : ""}</span>` : ""}</div>`; };
       if (nextTripFor === key && nextTrip) paint(nextTrip);
       else { $("#nextTrip").innerHTML = `<div class="trip">${ico("carro")}<span class="skel" style="display:inline-block;width:220px;height:14px;vertical-align:middle"></span></div>`;
         routeInfo(homeLoc(), L).then(r => { nextTrip = r; nextTripFor = key; paint(r); }); }
@@ -837,6 +830,7 @@ function renderInicio() {
   }
   // Hoy y próximos días
   $("#todayCount").textContent = tdy.length ? tdy.filter(e => e.done).length + " de " + tdy.length + " cumplidos" : "";
+  $("#hoyLine").innerHTML = dayLine(tdy, now);
   $("#todayTl").innerHTML = tdy.length ? tdy.map(e => tlItem(e)).join("") : `<div class="empty">${illus("sol")}Hoy no tienes nada agendado.<button class="btn sm" data-new>${ico("plus")}Agregar algo para hoy</button></div>`;
   const wEnd = new Date(y, mo, now.getDate() + 8);
   const wk = all.filter(e => e.date > t && evStart(e) < wEnd);
@@ -850,20 +844,29 @@ function renderInicio() {
 }
 function relDayPast(ds) { const t = parseYmd(TODAY()), d = parseYmd(ds); const n = Math.round((t - d) / 864e5); return n === 0 ? "hoy" : n === 1 ? "ayer" : "hace " + n + " días"; }
 const dotColor = e => { const s = stOf(e); return s === "no" || s === "pend" ? "var(--bad)" : s === "ok" ? "var(--ok)" : tColor(e.type); };
-let lastCd = "";
-function updateCountdown() {
-  moveDayLine();
-  const box = $("#countdown"); if (!box || !nextEv) return;
-  const n = NOW(), st = evStart(nextEv), en = evEnd(nextEv), ms = st - n;
+/* Cuenta regresiva tranquila: "Faltan 2 h 10 min" con barra, sin segundos */
+function cuenta(e) {
+  const n = NOW(), st = evStart(e), en = evEnd(e), ms = st - n;
   let k, big, sub, pct, cls = "";
-  if (ms <= 0) { pct = Math.min(100, (n - st) / Math.max(1, en - st) * 100); k = "Ahora"; big = "En curso"; sub = nextEv.time ? "termina a las " + fmtTime(pad(en.getHours()) + ":" + pad(en.getMinutes())) : "todo el día"; cls = "live"; }
+  if (ms <= 0) { pct = Math.min(100, (n - st) / Math.max(1, en - st) * 100); k = "Ahora"; big = "En curso"; sub = e.time ? "termina a las " + fmtTime(pad(en.getHours()) + ":" + pad(en.getMinutes())) : "todo el día"; cls = "live"; }
   else { const d = Math.floor(ms / 864e5), h = Math.floor(ms % 864e5 / 36e5), m = Math.floor(ms % 36e5 / 6e4);
     k = "Faltan"; big = d ? `${d} ${d === 1 ? "día" : "días"}${h ? ` y ${h} h` : ""}` : h ? `${h} h ${m} min` : m ? `${m} min` : "menos de 1 min";
     sub = d ? "para este compromiso" : ms < 36e5 ? "ya casi: alístate" : "para que empiece";
     pct = Math.max(3, 100 - ms / 864e5 * 100); cls = ms < 36e5 ? "soon" : ""; }
-  const html = `<div class="c2-t"><span>${k}</span><b>${big}</b><em>${sub}</em></div><div class="c2-bar" aria-hidden="true"><i style="width:${pct.toFixed(1)}%"></i></div>`;
-  box.className = "count2 " + cls;
-  if (html !== lastCd) { lastCd = html; box.innerHTML = html; }
+  return { cls, html: `<div class="c2-t"><span>${k}</span><b>${big}</b><em>${sub}</em></div><div class="c2-bar" aria-hidden="true"><i style="width:${pct.toFixed(1)}%"></i></div>` };
+}
+function pintaCuenta(box, e) { if (!box || !e) return; const c = cuenta(e); box.className = "count2 " + c.cls; if (box.dataset.h !== c.html) { box.dataset.h = c.html; box.innerHTML = c.html; } }
+/* "Cómo llegar": Waze si es otro municipio; si solo hay dirección, Google Maps */
+function comoLlegar(e, L, cls) {
+  if (L && !sameLoc(L, homeLoc())) return `<a class="${cls} waze" href="${wazeUrl(L)}" target="_blank" rel="noopener">${ico("nav")}Cómo llegar</a>`;
+  if (e.place) return `<a class="${cls}" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(e.place + (L ? ", " + L.name : ""))}" target="_blank" rel="noopener">${ico("nav")}Cómo llegar</a>`;
+  return "";
+}
+const salirTxt = () => PREFS.pushSalir !== false && "Notification" in window && Notification.permission === "granted" ? "te aviso para salir a las" : "sal a las";
+function updateCountdown() {
+  moveDayLine();
+  if (nextEv) pintaCuenta($("#countdown"), nextEv);
+  const dc = $("#dCount"); if (dc) { const e = S.events.find(x => x.id === dc.dataset.id); if (e) pintaCuenta(dc, e); }
 }
 function tlItem(e, withDate) {
   const L = evLoc(e); const st = stOf(e);
@@ -919,26 +922,21 @@ function renderAgenda() {
   let free = 0; for (let d = firstDay; d <= dim; d++) { const ds = y + "-" + pad(m + 1) + "-" + pad(d); if (!mEv.some(e => e.date === ds)) free++; }
   const away = new Set(mEv.filter(e => { const l = evLoc(e); return l && !sameLoc(l, homeLoc()); }).map(e => e.date)).size;
   const fMes = PREFS.festivos === false ? 0 : Object.keys(festivosDe(y)).filter(k => +k.slice(5, 7) === m + 1).length;
-  const counts = Object.keys(TYPES).map(k => [k, mEv.filter(e => (TYPES[e.type] ? e.type : "cita") === k).length]);
   const nOk = mEv.filter(e => e.done).length, nMal = mEv.filter(e => stOf(e) === "no" || stOf(e) === "pend").length, nFut = mEv.filter(e => stOf(e) === "fut").length;
   const esHoyMes = y === NOW().getFullYear() && m === NOW().getMonth();
-  const tile = (cls, ic, n, lbl, hint) => `<div class="mh-t ${cls}"><span class="mh-i">${ico(ic)}</span><div><b>${n}</b><span>${lbl}</span>${hint ? `<small>${hint}</small>` : ""}</div></div>`;
   $("#monthHero").innerHTML = `<div class="mh-head">
       <div class="mh-nav"><button class="icon-btn" id="calPrev" aria-label="Mes anterior" ${calM <= minMonth() ? "disabled" : ""}>${ico("izq")}</button>
         <div class="mh-name"><b>${MONTHS[m]}</b><span>${y}${esHoyMes ? " · este mes" : ""}</span></div>
         <button class="icon-btn" id="calNext" aria-label="Mes siguiente" ${calM >= maxMonth() ? "disabled" : ""}>${ico("der")}</button></div>
       <div class="mh-acts">${esHoyMes ? "" : `<button class="btn sm" id="calToday">${ico("agenda")}Hoy</button>`}<button class="btn sm primary" data-new ${isPastDay(selDay) ? "" : `data-newdate="${selDay}"`}>${ico("plus")}Agendar</button></div></div>
-    <div class="mh-tiles">
-      ${tile("acc", "agenda", mEv.length, mEv.length === 1 ? "compromiso" : "compromisos", nFut ? `${nFut} por venir` : "")}
-      ${tile("ok", "check", nOk, nOk === 1 ? "cumplido" : "cumplidos", "")}
-      ${nMal ? tile("bad", "alerta", nMal, "sin asistir o confirmar", "") : ""}
-      ${tile("viaje", "carro", away, away === 1 ? "día fuera de casa" : "días fuera de casa", "")}
-      ${tile("libre", "sol", free, free === 1 ? "día libre" : "días libres", "")}
-      ${fMes ? tile("fest", "bandera", fMes, fMes === 1 ? "festivo" : "festivos", "") : ""}
-    </div>
-    ${mEv.length ? `<div class="mh-mix"><div class="mix">${counts.filter(c => c[1]).map(c => `<i style="--c:${tColor(c[0])};flex-grow:${c[1]}"></i>`).join("")}</div>
-      <div class="mh-leg">${counts.filter(c => c[1]).map(c => `<span><i style="background:${tColor(c[0])}"></i>${TYPES[c[0]]} <b>${c[1]}</b></span>`).join("")}</div></div>`
-      : `<div class="mh-empty">${ico("sol")}Mes despejado: aprovecha para agendar.</div>`}`;
+    <div class="mh-line">
+      <span class="acc"><b>${mEv.length}</b> ${mEv.length === 1 ? "compromiso" : "compromisos"}${nFut ? ` <em>· ${nFut} por venir</em>` : ""}</span>
+      <span class="ok"><b>${nOk}</b> ${nOk === 1 ? "cumplido" : "cumplidos"}</span>
+      ${nMal ? `<span class="bad"><b>${nMal}</b> sin asistir o confirmar</span>` : ""}
+      ${away ? `<span><b>${away}</b> ${away === 1 ? "día fuera de casa" : "días fuera de casa"}</span>` : ""}
+      <span><b>${free}</b> ${free === 1 ? "día libre" : "días libres"}</span>
+      ${fMes ? `<span class="fest"><b>${fMes}</b> ${fMes === 1 ? "festivo" : "festivos"}</span>` : ""}
+    </div>`;
   $("#calPrev").onclick = () => { calM = new Date(y, m - 1, 1); calDir = -1; renderAgenda(); };
   $("#calNext").onclick = () => { calM = new Date(y, m + 1, 1); calDir = 1; renderAgenda(); };
   if ($("#calToday")) $("#calToday").onclick = () => { calDir = calM > minMonth() ? -1 : 1; calM = minMonth(); selDay = TODAY(); renderAgenda(); };
@@ -953,8 +951,10 @@ function renderAgenda() {
     html += `<div class="day ${out ? "out" : ""} ${ds === t ? "today" : ""} ${ds === selDay ? "sel" : ""} ${past ? "past" : ""} ${we ? "we" : ""} ${fe ? "fest" : ""}" ${out ? 'aria-hidden="true"' : `data-day="${ds}" role="button" tabindex="0"`} aria-label="${esc(fmtDay(d))}${fe ? ", festivo: " + esc(fe.n) : ""}${past ? " (ya pasó)" : ""}, ${evs.length} eventos">
       <span class="n"><b>${d.getDate()}</b>${ds === t ? "<small>Hoy</small>" : evs.some(e => stOf(e) === "pend" || stOf(e) === "no") ? '<em class="alert-dot" title="Cita sin confirmar o no asistida"></em>' : ""}</span>
       ${fe ? `<span class="fest-l" title="${esc(fe.n)}">${esc(fe.corto)}</span>` : ""}
-      ${evs.slice(0, fe ? 2 : 3).map(e => `<span class="ev st-${stOf(e)}" style="--c:${dotColor(e)};color:${dotColor(e)}">${esc((e.time ? horaCorta(e.time) + " " : "") + e.title)}</span>`).join("")}
-      ${evs.length > (fe ? 2 : 3) ? `<span class="more">+${evs.length - (fe ? 2 : 3)} más</span>` : ""}
+      ${(() => { const act = evs.filter(e => !e.done), oks = evs.length - act.length, cap = fe ? 2 : 3;
+        return act.slice(0, cap).map(e => `<span class="ev st-${stOf(e)}" style="--c:${dotColor(e)};color:${dotColor(e)}">${esc((e.time ? horaCorta(e.time) + " " : "") + e.title)}</span>`).join("")
+          + (act.length > cap ? `<span class="more">+${act.length - cap} más</span>` : "")
+          + (oks ? `<span class="ev-ok" title="${oks} ${oks === 1 ? "cumplida" : "cumplidas"}">${ico("check")}${oks}</span>` : ""); })()}
       ${!past && !out ? `<button type="button" class="add-mini" data-new data-newdate="${ds}" aria-label="Agendar el ${esc(fmtDay(d))}">${ico("plus")}</button>` : ""}
       ${evs.length && !past ? `<span class="load"><i style="width:${Math.round(evs.length / maxDay * 100)}%"></i></span>` : ""}</div>`;
   }
@@ -979,7 +979,7 @@ function renderDayPanel() {
       const endH = Math.min(24, Math.max(19, ...timed.map(e => Math.ceil((evEnd(e).getHours() * 60 + evEnd(e).getMinutes()) / 60))));
       const PX = 52; const hgt = (endH - startH) * PX;
       let rail = "";
-      for (let h = startH; h <= endH; h++) { const top = (h - startH) * PX; rail += `<div class="hl" style="top:${top}px"></div><div class="hr" style="top:${top}px">${h === 12 ? "12 m" : (h % 12 || 12) + (h < 12 ? " am" : " pm")}</div>`; }
+      for (let h = startH; h <= endH; h++) { const top = (h - startH) * PX; rail += `<div class="hl" style="top:${top}px"></div><div class="hr" style="top:${top}px">${hCorta(h)}</div>`; }
       if (selDay === TODAY()) { const n = NOW(); const mm = (n.getHours() - startH) * 60 + n.getMinutes(); if (mm >= 0 && mm <= (endH - startH) * 60) rail += `<div class="now" style="top:${mm / 60 * PX}px" aria-label="Ahora"></div>`; }
       // columnas si se cruzan
       const cols = []; timed.forEach(e => { let c = 0; while (cols[c] && cols[c].some(x => evStart(x) < evEnd(e) && evEnd(x) > evStart(e))) c++; (cols[c] = cols[c] || []).push(e); e.__c = c; });
@@ -1005,18 +1005,17 @@ function openEventDetail(e) {
     <div class="ev-detail"><div class="hd">${tIco(e.type)}<div style="min-width:0"><h2>${esc(e.title)}</h2><div class="muted">${esc(cap1(fmtDay(evStart(e))))} · ${fmtTime(e.time)} · ${fmtDur(Number(e.duration) || 60)}</div></div></div>
       ${st === "no" ? `<div class="st-banner no">${ico("alerta")}<div><b>No asististe a esta cita</b><span>Quedó registrada como no asistida.</span></div></div>`
         : st === "pend" ? `<div class="st-banner no">${ico("alerta")}<div><b>Esta cita ya pasó y no la has confirmado</b><span>¿Asististe?</span></div></div>`
-        : st === "ok" ? `<div class="st-banner ok">${ico("check")}<div><b>Cumplida</b><span>¡Bien hecho!</span></div></div>` : `<div class="count" id="dCount"></div>`}
+        : st === "ok" ? `<div class="st-banner ok">${ico("check")}<div><b>Cumplida</b><span>¡Bien hecho!</span></div></div>` : `<div class="count2" id="dCount" data-id="${esc(e.id)}" role="timer"></div>`}
       <div class="kv-list">${L ? `<div>${ico("pin")}<span>${esc(locLabel(L))}${e.place ? "<br><span class='muted'>" + esc(e.place) + "</span>" : ""}</span></div>` : ""}
         ${e.serie ? `<div>${ico("recargar")}<span>${esc(REP[e.rep] || "Se repite")} · ${serieOf(e).length} citas en la serie</span></div>` : ""}
         ${e.contact ? `<div>${ico("perfil")}<span>${esc(e.contact)}</span></div>` : ""}${e.notes ? `<div>${ico("edit")}<span>${esc(e.notes)}</span></div>` : ""}
         ${L && !sameLoc(L, homeLoc()) && st === "fut" ? `<div>${ico("carro")}<span id="dTrip">Calculando desde tu casa…</span></div>` : ""}
         ${!L && !e.contact && !e.notes ? `<div>${ico("info")}<span class="muted">Sin lugar ni notas.</span></div>` : ""}</div>
     </div>
-    <div class="sheet-f det-f">${acts}${L && st === "fut" ? `<a class="btn waze" href="${wazeUrl(L)}" target="_blank" rel="noopener">${ico("nav")}Waze</a>` : ""}<span class="sp"></span><button class="icon-btn" id="dEdit" aria-label="Editar" title="Editar">${ico("edit")}</button><button class="icon-btn danger-i" id="dDel" aria-label="Eliminar" title="Eliminar">${ico("trash")}</button></div>`, { label: "Detalle de la cita" });
-  if ($("#dCount")) { const ms = evStart(e) - NOW(); const d = Math.floor(ms / 864e5), h = Math.floor(ms % 864e5 / 36e5), m = Math.floor(ms % 36e5 / 6e4);
-    $("#dCount").innerHTML = ms > 0 ? (d ? `<div><b>${d}</b><span>días</span></div>` : "") + `<div><b>${pad(h)}</b><span>horas</span></div><div><b>${pad(m)}</b><span>min</span></div>` : `<div class="now"><b>Ahora</b><span>en curso</span></div>`; }
+    <div class="sheet-f det-f">${acts}${st === "fut" ? comoLlegar(e, L, "btn") : ""}<span class="sp"></span><button class="icon-btn" id="dEdit" aria-label="Editar" title="Editar">${ico("edit")}</button><button class="icon-btn danger-i" id="dDel" aria-label="Eliminar" title="Eliminar">${ico("trash")}</button></div>`, { label: "Detalle de la cita" });
+  pintaCuenta($("#dCount"), e);
   if ($("#dTrip")) routeInfo(homeLoc(), L).then(r => { const x = $("#dTrip"); if (!x || !r) return; const leave = new Date(evStart(e).getTime() - (r.min + 15) * 6e4);
-    x.innerHTML = `Desde tu casa: <b>${tripText(r)}</b>${r.src !== "vuelo" && e.time ? `<br><span class="muted">Sal antes de las ${fmtClock(leave)} ${leave.getHours() >= 12 ? "p. m." : "a. m."}</span>` : ""}`; });
+    x.innerHTML = `Desde tu casa: <b>${tripText(r)}</b>${r.src !== "vuelo" && e.time ? `<br><span class="muted">${cap1(salirTxt())} ${fmtClock(leave)} ${leave.getHours() >= 12 ? "p. m." : "a. m."}</span>` : ""}`; });
   if ($("#dDone")) $("#dDone").onclick = () => { closeSheet(true); markDone(e.id); };
   if ($("#dMiss")) $("#dMiss").onclick = () => { closeSheet(); markMissed(e.id); };
   if ($("#dUndo")) $("#dUndo").onclick = () => { closeSheet(); markPending(e.id); };
@@ -1899,8 +1898,7 @@ function renderSettings() {
     <p class="dim" style="font-size:.8rem;margin:10px 0 0">Al descargar en el iPhone, toca <b>Guardar en Archivos</b> y elige tu carpeta CRONOVA para tenerlos también en el celular.</p>
   </div>
   <div class="card set-sec" id="s-ia"><div class="card-h"><div class="sec-t">Inteligencia artificial</div><span class="badge" id="aiChip"><i></i>Sin probar</span></div>
-    <div class="set-row"><div class="l"><b>Estado de la IA</b><span>Usa la función orbita-ia de tu Supabase con tu clave de Anthropic.</span></div><div class="r"><button class="btn sm" id="pAiTest">${ico("ia")}Probar conexión</button></div></div>
-    <p class="note" style="margin:8px 0 0">Para activarla: crea una clave en console.anthropic.com, guárdala en Supabase (Edge Functions → Secrets) como ANTHROPIC_API_KEY y despliega la función orbita-ia. Los pasos están en el LEEME del repositorio.</p>
+    <div class="set-row"><div class="l"><b>Asistente</b><span>Revisa si el asistente está listo para responderte.</span></div><div class="r"><button class="btn sm" id="pAiTest">${ico("ia")}Probar</button></div></div>
   </div>
   <div class="card set-sec" id="s-sistema"><div class="card-h"><div class="sec-t">Sistema</div></div>
     <dl class="kv"><dt>Versión</dt><dd>CRONOVA 2.1</dd><dt>Hoy</dt><dd>${esc(cap1(fmtDayY(NOW())))}</dd><dt>Agenda permitida</dt><dd>${esc(TODAY())} → ${esc(MAXDATE())}</dd><dt>Lugares</dt><dd>${MUN.length.toLocaleString("es-CO")} municipios (DANE) + ${lug.length} guardados</dd></dl>
@@ -1965,7 +1963,9 @@ function tickReminders() {
     [[60, PREFS.aviso60], [15, PREFS.aviso15]].forEach(([th, on]) => { const k = e.id + ":" + th + ":" + e.date + e.time;
       if (on && m > 0 && m <= th && !warned.has(k)) { warned.add(k); lsSet("cronova.avisados", [...warned].slice(-200));
         const L = evLoc(e); const msg = `En ${Math.round(m)} min: ${e.title}${L ? " · " + L.name : ""}${e.place ? " · " + e.place : ""}`;
-        toast(msg, th === 15 ? "bad" : "warn", "alerta");
+        if (current === "inicio" && nextEv && nextEv.id === e.id && document.visibilityState === "visible") {   // ya está en pantalla: solo sonido y un pulso en la tarjeta
+          Sfx.play("alerta"); Haptic.tap(); const nc = $("#nextCard"); if (nc) { nc.classList.remove("ping"); void nc.offsetWidth; nc.classList.add("ping"); }
+        } else toast(msg, "warn", "alerta");
         if (PREFS.avisoSistema && "Notification" in window && Notification.permission === "granted") { try { new Notification("CRONOVA", { body: msg, icon: "icono-180.png" }); } catch (_) {} } } });
   });
 }
