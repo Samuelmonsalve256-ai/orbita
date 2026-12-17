@@ -138,6 +138,12 @@ Se configura **en cada dispositivo** por separado (iPhone, Mac). Tu cara o huell
 - Tu nombre y tu casa se cambian en **Ajustes → Perfil y lugares**.
 - Cuando una cita ya pasó y no la marcaste, aparece en **rojo** como *sin confirmar*. Marca **Sí asistí** o **No asistí**; las no asistidas quedan en rojo en tu agenda y en el resumen del mes.
 
+## Apariencia y festivos
+
+- **Ajustes → Apariencia:** Automático (sigue al iPhone o al Mac), Claro u Oscuro, y el color de acento.
+- **Festivos de Colombia:** los 18 de cada año se calculan solos (incluida la Ley Emiliani y la Semana Santa). Salen en rojo en el calendario, en tu semana, en la lista, y CRONOVA te avisa de los puentes. Se ocultan en **Ajustes → Sonidos y animación**.
+- **Animaciones:** en el celular puedes deslizar el calendario para cambiar de mes y cerrar las ventanas arrastrándolas hacia abajo. Si prefieres menos movimiento: **Ajustes → Sonidos y animación → Reducidas**.
+
 ## Cómo se protegen tus datos
 
 - Cada cita se guarda en Supabase con tu usuario. Las reglas de seguridad impiden que otra cuenta la lea.

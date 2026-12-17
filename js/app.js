@@ -99,9 +99,18 @@ let PREFS = Object.assign({}, DEF_PREFS, lsGet("cronova.prefs", {}));
 if (!PREFS.v21) { delete PREFS.tema; if (PREFS.fuente === "moderna" || PREFS.fuente === "clasica") PREFS.fuente = "jakarta"; PREFS.color = PREFS.color || "indigo";
   if (!(PREFS.lugares || []).some(p => p.n === "Doradal")) PREFS.lugares = [DOR].concat(PREFS.lugares || []); PREFS.v21 = true; lsSet("cronova.prefs", PREFS); }
 if (!PREFS.v22) { if (!PREFS.horaResumen || PREFS.horaResumen === "06:30") PREFS.horaResumen = "10:00"; PREFS.v22 = true; lsSet("cronova.prefs", PREFS); }
+/* Apariencia: automática (como el iPhone), clara u oscura */
+const darkMQ = matchMedia("(prefers-color-scheme: dark)");
+const temaActual = () => (PREFS.apariencia || "auto") === "auto" ? (darkMQ.matches ? "dark" : "light") : PREFS.apariencia === "oscuro" ? "dark" : "light";
+const mixHex = (a, b, t) => { const p = x => [1, 3, 5].map(i => parseInt(x.slice(i, i + 2), 16)); const A = p(a), B = p(b); return "#" + A.map((v, i) => Math.round(v + (B[i] - v) * t).toString(16).padStart(2, "0")).join(""); };
+darkMQ.addEventListener && darkMQ.addEventListener("change", () => { if ((PREFS.apariencia || "auto") === "auto") applyPrefs(); });
 function applyPrefs() {
   const h = document.documentElement;
-  const c = COLORS[PREFS.color] || COLORS.indigo; h.style.setProperty("--acc", c[0]); h.style.setProperty("--acc-2", c[1]);
+  const tema = temaActual(), dark = tema === "dark";
+  if (h.dataset.theme && h.dataset.theme !== tema) { h.classList.add("theme-fade"); setTimeout(() => h.classList.remove("theme-fade"), 450); }
+  h.dataset.theme = tema;
+  const mt = document.querySelector('meta[name="theme-color"]'); if (mt) mt.content = dark ? "#0a0c13" : "#f3f5fb";
+  const c = COLORS[PREFS.color] || COLORS.indigo; h.style.setProperty("--acc", dark ? mixHex(c[0], "#ffffff", .22) : c[0]); h.style.setProperty("--acc-2", dark ? mixHex(c[1], "#ffffff", .18) : c[1]);
   h.dataset.fuente = PREFS.fuente; h.dataset.texto = PREFS.texto; h.dataset.anim = PREFS.anim;
   $("#greetName").textContent = PREFS.nombre || "Samuel Rich";
   $("#userName").textContent = PREFS.nombre || "Samuel Rich";
@@ -654,6 +663,20 @@ function celebrate(e) {
   el.addEventListener("click", close); setTimeout(close, 4200);
 }
 
+/* Ilustraciones de línea fina para los estados vacíos (mismo trazo que el logo) */
+function illus(k) {
+  const base = `<circle cx="60" cy="44" r="38" class="il-bg"/>`;
+  const sp = (x, y, r) => `<path class="il-sp" d="M${x} ${y - r}v${r * 2}M${x - r} ${y}h${r * 2}"/>`;
+  const art = {
+    sol: `<rect x="36" y="24" width="48" height="44" rx="9" class="il-l"/><path class="il-l" d="M36 36h48M48 18v10M72 18v10"/><circle cx="60" cy="53" r="7" class="il-a"/><path class="il-l il-r" d="M60 41v-2M60 67v-2M48 53h-2M74 53h-2M51.5 44.5l-1.4-1.4M69.9 62.9l-1.4-1.4M51.5 61.5l-1.4 1.4M69.9 43.1l-1.4 1.4"/>${sp(92, 22, 4)}${sp(26, 60, 3)}`,
+    reloj: `<circle cx="60" cy="46" r="22" class="il-l"/><path class="il-l" d="M60 34v12l8 6"/><circle cx="60" cy="46" r="2.5" class="il-a"/>${sp(90, 24, 4)}`,
+    buscar: `<rect x="30" y="24" width="44" height="44" rx="9" class="il-l"/><path class="il-l il-f" d="M40 38h24M40 47h18M40 56h12"/><circle cx="76" cy="56" r="11" class="il-l il-w"/><path class="il-l" d="M84 64l8 8"/>${sp(92, 22, 3)}`,
+    barras: `<path class="il-l il-f" d="M30 68h60"/><rect x="38" y="46" width="9" height="22" rx="3" class="il-l"/><rect x="55" y="34" width="9" height="34" rx="3" class="il-a"/><rect x="72" y="52" width="9" height="16" rx="3" class="il-l"/>${sp(90, 24, 4)}${sp(28, 32, 3)}`,
+    ruta: `<path class="il-l il-f" d="M36 62c10-2 8-16 20-18s12-14 26-16"/><circle cx="36" cy="62" r="5" class="il-l il-w"/><path class="il-a" d="M82 20c-5 0-9 4-9 9 0 6 9 15 9 15s9-9 9-15c0-5-4-9-9-9z"/><circle cx="82" cy="29" r="3" fill="var(--surface)"/>${sp(28, 28, 3)}`
+  };
+  return `<svg class="illus" viewBox="0 0 120 88" aria-hidden="true">${base}${art[k] || art.sol}</svg>`;
+}
+
 /* ───────────────────────── INICIO ───────────────────────── */
 let nextEv = null, nextTrip = null, nextTripFor = "";
 const cap1 = s => s ? s[0].toUpperCase() + s.slice(1) : s;
@@ -665,7 +688,7 @@ function renderInicio() {
   const restantes = tdy.filter(e => !e.done && !e.missed && evEnd(e) >= now);
   const sinConf = tdy.filter(e => stOf(e) === "pend").length;
   const frase = !tdy.length ? "Hoy no tienes compromisos." : !restantes.length ? (sinConf ? `Tu agenda de hoy ya pasó. Te ${sinConf === 1 ? "falta confirmar 1 cita" : "faltan confirmar " + sinConf + " citas"}.` : `Terminaste tu agenda de hoy: ${tdy.filter(e => e.done).length} de ${tdy.length} cumplidos.`)
-    : `Te ${restantes.length === 1 ? "queda" : "quedan"} <b>${restantes.length}</b> ${restantes.length === 1 ? "compromiso" : "compromisos"} hoy. El próximo: <b>${esc(restantes[0].title)}</b>${restantes[0].time ? " a las " + fmtTime(restantes[0].time) : ""}.`;
+    : `Te ${restantes.length === 1 ? "queda" : "quedan"} <b>${restantes.length}</b> ${restantes.length === 1 ? "compromiso" : "compromisos"} hoy. El próximo: <b>${esc(restantes[0].title)}</b>${restantes[0].time ? " a las " + fmtTime(restantes[0].time) : "."}`;
   const ms = monthStats(y, mo); const closed = ms.ok + ms.no;
   $("#hero").innerHTML = `<div class="hero-l"><div class="hero-date">${esc(cap1(fmtDay(now)))}</div><h1>${greetWord(now)}, ${esc((PREFS.nombre || "").split(" ")[0] || "")}</h1><p>${frase}</p></div>
     <a class="hero-r card" href="#reportes" aria-label="Ver reportes"><div class="hr-t">${cap1(MONTHS[mo])}</div>
@@ -711,7 +734,7 @@ function renderInicio() {
   }
   // Hoy y próximos días
   $("#todayCount").textContent = tdy.length ? tdy.filter(e => e.done).length + " de " + tdy.length + " cumplidos" : "";
-  $("#todayTl").innerHTML = tdy.length ? tdy.map(e => tlItem(e)).join("") : `<div class="empty">${ico("sol")}Hoy no tienes nada agendado.<button class="btn sm" data-new>${ico("plus")}Agregar algo para hoy</button></div>`;
+  $("#todayTl").innerHTML = tdy.length ? tdy.map(e => tlItem(e)).join("") : `<div class="empty">${illus("sol")}Hoy no tienes nada agendado.<button class="btn sm" data-new>${ico("plus")}Agregar algo para hoy</button></div>`;
   const wEnd = new Date(y, mo, now.getDate() + 8);
   const wk = all.filter(e => e.date > t && evStart(e) < wEnd);
   $("#weekTl").innerHTML = wk.length ? wk.slice(0, 6).map(e => tlItem(e, true)).join("") + (wk.length > 6 ? `<a class="btn sm ghost" href="#agenda">+${wk.length - 6} más</a>` : "") : `<div class="empty">${ico("reloj")}Semana despejada.</div>`;
@@ -819,7 +842,7 @@ function renderDayPanel() {
     ${past ? "" : `<button class="btn sm primary" data-new data-newdate="${selDay}">${ico("plus")}Agregar</button>`}</div>`;
   if (fe) html += `<div class="fest-band">${ico("bandera")}<div><b>Festivo</b><span>${esc(fe.n)}</span></div></div>`;
   if (!list.length) {
-    html += `<div class="free">${ico(past ? "reloj" : "sol")}<b>${past ? "Este día ya pasó" : "Día libre"}</b><span>${past ? "No se puede agendar en días pasados." : "No tienes nada agendado. Toca Agregar o el + de cualquier día."}</span></div>`;
+    html += `<div class="free">${illus(past ? "reloj" : "sol")}<b>${past ? "Este día ya pasó" : "Día libre"}</b><span>${past ? "No se puede agendar en días pasados." : "No tienes nada agendado. Toca Agregar o el + de cualquier día."}</span></div>`;
   } else {
     if (untimed.length) html += `<div class="allday">${untimed.map(e => evBlockStatic(e)).join("")}</div>`;
     if (timed.length) {
@@ -897,7 +920,7 @@ function renderFeed() {
   filt.querySelectorAll("[data-ft]").forEach(b => b.onclick = () => { feedType = b.dataset.ft; Sfx.play("toque"); renderFeed(); });
   const t = TODAY(); const q = norm(feedQ);
   const evs = sorted().filter(e => e.date >= t && (feedType === "todos" || (TYPES[e.type] ? e.type : "cita") === feedType) && (!q || norm(e.title + " " + (e.city || "") + " " + (e.place || "") + " " + (e.contact || "")).includes(q)));
-  if (!evs.length) { $("#upList").innerHTML = `<div class="free">${ico(q || feedType !== "todos" ? "buscar" : "sol")}<b>${q || feedType !== "todos" ? "Nada con ese filtro" : "Agenda despejada"}</b><span>${q || feedType !== "todos" ? "Prueba con otro tipo o búsqueda." : "No tienes compromisos de hoy en adelante."}</span><button class="btn sm primary" data-new>${ico("plus")}Agendar algo</button></div>`; return; }
+  if (!evs.length) { $("#upList").innerHTML = `<div class="free">${illus(q || feedType !== "todos" ? "buscar" : "sol")}<b>${q || feedType !== "todos" ? "Nada con ese filtro" : "Agenda despejada"}</b><span>${q || feedType !== "todos" ? "Prueba con otro tipo o búsqueda." : "No tienes compromisos de hoy en adelante."}</span><button class="btn sm primary" data-new>${ico("plus")}Agendar algo</button></div>`; return; }
   const weeks = []; evs.forEach(e => { const d = parseYmd(e.date); const mon = new Date(d); mon.setDate(d.getDate() - ((d.getDay() + 6) % 7)); const k = ymd(mon);
     let w = weeks.find(x => x.k === k); if (!w) { w = { k, mon, days: [] }; weeks.push(w); } let dd = w.days.find(x => x.ds === e.date); if (!dd) { dd = { ds: e.date, evs: [] }; w.days.push(dd); } dd.evs.push(e); });
   let prev = null;
@@ -928,24 +951,24 @@ function renderReportes() {
   const cerradas = c.ok + c.no, pct = cerradas ? Math.round(c.ok / cerradas * 100) : null;
   // racha: cumplidas seguidas hasta hoy (las sin confirmar no la rompen)
   let racha = 0; for (const e of [...sorted()].reverse()) { if (evStart(e) > n) continue; const s = stOf(e); if (s === "ok") racha++; else if (s === "no") break; }
-  if (!evs.length) { $("#repBody").innerHTML = `<div class="free">${ico("barras")}<b>Aún no hay datos para este periodo</b><span>Cuando tus citas vayan pasando y las marques como cumplidas o no asistidas, aquí verás cómo te va.</span></div>`; return; }
+  if (!evs.length) { $("#repBody").innerHTML = `<div class="free">${illus("barras")}<b>Aún no hay datos para este periodo</b><span>Cuando tus citas vayan pasando y las marques como cumplidas o no asistidas, aquí verás cómo te va.</span></div>`; return; }
   const C = 2 * Math.PI * 42;
   const kpi = `<div class="rep-kpis">
     <div class="card rep-main"><svg class="rep-ring" viewBox="0 0 100 100" role="img" aria-label="Asistencia ${pct == null ? "sin datos" : pct + "%"}"><circle cx="50" cy="50" r="42" class="bg"/><circle cx="50" cy="50" r="42" class="fg" style="--c0:${C.toFixed(1)}" stroke-dasharray="${C.toFixed(1)}" stroke-dashoffset="${(C * (1 - (pct || 0) / 100)).toFixed(1)}"/></svg>
       <div><div class="rep-big">${pct == null ? "—" : pct + "%"}</div><div class="rep-lbl">Asistencia</div><div class="rep-sub">${cerradas} ${cerradas === 1 ? "cita cerrada" : "citas cerradas"} en ${PER[repPer][0].toLowerCase()}</div></div></div>
     <div class="card rep-k"><span class="k-ico" style="--kb:var(--ok-bg);--kc:var(--ok)">${ico("check")}</span><b style="color:var(--ok)">${c.ok}</b><span>Cumplidas</span></div>
     <div class="card rep-k"><span class="k-ico" style="--kb:var(--bad-bg);--kc:var(--bad)">${ico("x")}</span><b style="color:var(--bad)">${c.no}</b><span>No asistidas</span></div>
-    <div class="card rep-k"><span class="k-ico" style="--kb:#fff4e5;--kc:#ea580c">${ico("llama")}</span><b>${racha}</b><span>${racha === 1 ? "Cumplida seguida" : "Cumplidas seguidas"}</span></div></div>`;
+    <div class="card rep-k"><span class="k-ico" style="--kb:color-mix(in srgb,#ea580c 11%,var(--surface));--kc:#ea580c">${ico("llama")}</span><b>${racha}</b><span>${racha === 1 ? "Cumplida seguida" : "Cumplidas seguidas"}</span></div></div>`;
   // Por mes (barras apiladas a escala)
   const pm = meses.map(m => { const ev = evs.filter(e => { const d = parseYmd(e.date); return d.getFullYear() === m.getFullYear() && d.getMonth() === m.getMonth(); });
     const o = { m, ok: 0, no: 0, pend: 0 }; ev.forEach(e => { const s = stOf(e); if (o[s] != null) o[s]++; }); o.t = o.ok + o.no + o.pend; return o; });
   const max = Math.max(1, ...pm.map(x => x.t)); const W = 600, H = 230, top = 26, bot = 34, bw = Math.min(56, (W - 20) / pm.length * .55), step = (W - 20) / pm.length;
   const y = v => top + (H - top - bot) * (1 - v / max);
   let bars = ""; pm.forEach((x, i) => { const cx = 10 + step * i + step / 2; let acc = 0;
-    [["ok", "var(--ok)"], ["no", "var(--bad)"], ["pend", "#f9a8b8"]].forEach(([k, col]) => { if (!x[k]) return; const y1 = y(acc + x[k]), y0 = y(acc); bars += `<rect style="--i:${i}" x="${(cx - bw / 2).toFixed(1)}" y="${y1.toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(2, y0 - y1).toFixed(1)}" rx="5" fill="${col}"><title>${cap1(MONTHS[x.m.getMonth()])}: ${x[k]} ${k === "ok" ? "cumplidas" : k === "no" ? "no asistidas" : "sin confirmar"}</title></rect>`; acc += x[k]; });
+    [["ok", "var(--ok)"], ["no", "var(--bad)"], ["pend", "var(--pend)"]].forEach(([k, col]) => { if (!x[k]) return; const y1 = y(acc + x[k]), y0 = y(acc); bars += `<rect style="--i:${i}" x="${(cx - bw / 2).toFixed(1)}" y="${y1.toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(2, y0 - y1).toFixed(1)}" rx="5" fill="${col}"><title>${cap1(MONTHS[x.m.getMonth()])}: ${x[k]} ${k === "ok" ? "cumplidas" : k === "no" ? "no asistidas" : "sin confirmar"}</title></rect>`; acc += x[k]; });
     bars += `<text x="${cx.toFixed(1)}" y="${H - 10}" text-anchor="middle" class="ax">${MONTHS[x.m.getMonth()].slice(0, 3)}</text>${x.t ? `<text x="${cx.toFixed(1)}" y="${(y(x.t) - 6).toFixed(1)}" text-anchor="middle" class="vl">${x.t}</text>` : ""}`; });
   const grid = [0, .5, 1].map(f => `<line x1="0" x2="${W}" y1="${y(max * f).toFixed(1)}" y2="${y(max * f).toFixed(1)}" class="gl"/>`).join("");
-  const chart = nm > 1 ? `<div class="card"><div class="card-h"><div class="sec-t">Mes a mes</div><div class="rep-leg"><span><i style="background:var(--ok)"></i>Cumplidas</span><span><i style="background:var(--bad)"></i>No asistidas</span><span><i style="background:#f9a8b8"></i>Sin confirmar</span></div></div>
+  const chart = nm > 1 ? `<div class="card"><div class="card-h"><div class="sec-t">Mes a mes</div><div class="rep-leg"><span><i style="background:var(--ok)"></i>Cumplidas</span><span><i style="background:var(--bad)"></i>No asistidas</span><span><i style="background:var(--pend)"></i>Sin confirmar</span></div></div>
     <div class="rep-chart"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Citas por mes">${grid}${bars}</svg></div></div>` : "";
   // Por tipo
   const tipos = Object.keys(TYPES).map(k => { const ev = evs.filter(e => (TYPES[e.type] ? e.type : "cita") === k); const ok = ev.filter(e => e.done).length, no = ev.filter(e => e.missed).length; return { k, t: ev.length, ok, no, p: ok + no ? Math.round(ok / (ok + no) * 100) : null }; }).filter(x => x.t);
@@ -1184,7 +1207,7 @@ function renderMapPanel(first) {
   const y = mapM.getFullYear(), m = mapM.getMonth(), tok = ++mapTok;
   const stops = monthStops(y, m); lastStops = stops;
   if (!stops.length) {
-    $("#routeTotal").innerHTML = ""; $("#legs").innerHTML = `<div class="empty">${ico("ruta")}No tienes salidas fuera de casa en ${MONTHS[m]}.<span style="font-size:.84rem">Cuando agendes una cita en otro municipio, aparece aquí.</span></div>`;
+    $("#routeTotal").innerHTML = ""; $("#legs").innerHTML = `<div class="empty">${illus("ruta")}No tienes salidas fuera de casa en ${MONTHS[m]}.<span style="font-size:.84rem">Cuando agendes una cita en otro municipio, aparece aquí.</span></div>`;
     if (MAP) { MAP.setRoute([], []); if (pendingFly) { MAP.flyTo(pendingFly.lat, pendingFly.lon, 1.6); pendingFly = null; } }
     return;
   }
@@ -1582,7 +1605,10 @@ function renderSettings() {
       <div class="places" style="margin-top:10px">${lug.length ? lug.map((p, i) => `<span class="place">${esc(p.n)}${p.sub ? ` <span class="dim">· ${esc(p.sub)}</span>` : ""}<button type="button" data-rmplace="${i}" aria-label="Quitar ${esc(p.n)}">${ico("x")}</button></span>`).join("") : '<span class="dim">Aún no tienes lugares guardados.</span>'}</div></div>
       <div class="r" style="width:min(300px,100%)"><div class="combo" id="pPlaceBox" style="width:100%"><input class="in" id="pPlace" placeholder="Agregar un lugar…" autocomplete="off"></div></div></div>
   </div>
-  <div class="card set-sec" id="s-apariencia"><div class="card-h"><div class="sec-t">Color</div></div>${swatchesHTML(true)}</div>
+  <div class="card set-sec" id="s-apariencia"><div class="card-h"><div class="sec-t">Apariencia</div></div>
+    <div class="ap-pick">${[["auto", "Automático", "a"], ["claro", "Claro", "l"], ["oscuro", "Oscuro", "d"]].map(([k, n, c]) => `<button type="button" class="ap-opt" data-apar="${k}" aria-pressed="${(PREFS.apariencia || "auto") === k}"><span class="ap-prev ${c}"><i></i><i></i><i></i></span>${n}</button>`).join("")}</div>
+    <p class="dim" style="font-size:.84rem;margin:10px 0 14px">Automático sigue al iPhone o al Mac: claro de día, oscuro de noche si así lo tienes configurado.</p>
+    <div class="ef-lbl" style="margin-bottom:8px">Color de acento</div>${swatchesHTML(true)}</div>
   <div class="card set-sec" id="s-tipo"><div class="card-h"><div class="sec-t">Tipografía</div></div>
     <div class="fonts">${FONTS.map(([k, n, d, f]) => `<button type="button" class="font-opt" data-fuente="${k}" aria-pressed="${PREFS.fuente === k}"><div class="aa" style="font-family:${f},sans-serif">Aa ${n}</div><span>${d}</span></button>`).join("")}</div>
     <div class="set-row" style="margin-top:10px"><div class="l"><b>Tamaño del texto</b><span>Más grande se lee mejor en el iPhone.</span></div><div class="r"><div class="seg"><button type="button" data-texto="normal" aria-pressed="${PREFS.texto === "normal"}">Normal</button><button type="button" data-texto="grande" aria-pressed="${PREFS.texto === "grande"}">Grande</button></div></div></div>
@@ -1656,6 +1682,7 @@ function renderSettings() {
   $("#pLock").onchange = e => { if (e.target.checked) { e.target.checked = false; activarBloqueo(); } else { LOCK = null; try { localStorage.removeItem(LOCKK); } catch (x) {} toast("Bloqueo desactivado en este dispositivo.", "", "toque"); renderSettings(); } };
   $$("#settings [data-after]").forEach(b => b.onclick = () => { LOCK.after = +b.dataset.after; lsSet(LOCKK, LOCK); Haptic.tap(); renderSettings(); });
   if ($("#pLockNow")) $("#pLockNow").onclick = lockNow;
+  document.querySelectorAll("#settings [data-apar]").forEach(b => b.onclick = () => { savePrefs({ apariencia: b.dataset.apar }); Haptic.tap(); Sfx.play("toque"); });
   $("#pFest").onchange = e => { savePrefs({ festivos: e.target.checked }); Haptic.tap(); };
   $("#pVib").onchange = e => { savePrefs({ vibrar: e.target.checked }, true); if (e.target.checked) Haptic.success(); };
   $("#pPushSalir").onchange = e => savePrefs({ pushSalir: e.target.checked }, true);

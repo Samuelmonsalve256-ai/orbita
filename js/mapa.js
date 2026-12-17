@@ -65,12 +65,13 @@
     }
     hexMesh.instanceMatrix.needsUpdate = true; scene.add(hexMesh);
     function paintHex() {
-      const col = new THREE.Color(), acc = new THREE.Color(C.acc), white = new THREE.Color("#ffffff");
+      const col = new THREE.Color(), acc = new THREE.Color(C.acc), white = new THREE.Color("#ffffff"), night = new THREE.Color("#0e1424");
       for (let i = 0; i < n; i++) {
         const d = geo.depts[H[i * 3 + 2]]; const reg = REGION[d.c] || "andina";
         if (reg === "andina") col.copy(acc).lerp(white, .38); else col.set(REG_COL[reg]);
         const v = ((parseInt(d.c, 10) * 37) % 9) / 9;      // leve variación por departamento
         col.lerp(white, v * .22);
+        if (document.documentElement.dataset.theme === "dark") col.lerp(night, .42);
         hexMesh.setColorAt(i, col);
       }
       hexMesh.instanceColor.needsUpdate = true;
@@ -101,6 +102,14 @@
     const mg = new THREE.BufferGeometry(); mg.setAttribute("position", new THREE.BufferAttribute(mp, 3));
     const mMat = new THREE.PointsMaterial({ color: new THREE.Color("#1e1b4b"), size: 0.005, map: dotTex, transparent: true, alphaTest: .3, opacity: 0, depthWrite: false });
     const munPts = new THREE.Points(mg, mMat); scene.add(munPts);
+    // Colores según el modo claro u oscuro
+    function tonos() {
+      const dark = document.documentElement.dataset.theme === "dark", u = globe.material.uniforms;
+      u.cA.value.set(dark ? "#222c47" : "#f4f8ff"); u.cB.value.set(dark ? "#0e1424" : "#cfdff9"); u.cRim.value.set(dark ? C.acc : "#dfe7ff");
+      seaPts.material.color.set(dark ? "#34466e" : "#a9c3ee"); borders.material.color.set(dark ? "#0b0f1a" : "#ffffff"); borders.material.opacity = dark ? .55 : .85;
+      mMat.color.set(dark ? "#c7d2fe" : "#1e1b4b");
+    }
+    tonos();
 
     // ---------- Etiquetas (capitales) y pines ----------
     let labels = [];
@@ -213,7 +222,7 @@
         goTo(la, lo, Math.max(1.7, Math.min(3.6, 1.4 + maxA * 3.3)));
       },
       zoom(f) { const d = Math.max(controls.minDistance, Math.min(controls.maxDistance, 1 + (camera.position.length() - 1) * f)); goToV(camera.position.clone(), d); },
-      setTheme() { C = css(); halo.material.uniforms.c.value.set(C.acc); paintHex(); routeG.children.forEach(o => { if (o.material.uniforms) { o.material.uniforms.c1.value.set(C.acc); o.material.uniforms.c2.value.set(C.acc2); } }); },
+      setTheme() { C = css(); halo.material.uniforms.c.value.set(C.acc); paintHex(); tonos(); routeG.children.forEach(o => { if (o.material.uniforms) { o.material.uniforms.c1.value.set(C.acc); o.material.uniforms.c2.value.set(C.acc2); } }); },
       regions: () => Object.keys(REG_NAME).map(k => ({ k, n: REG_NAME[k], c: REG_COL[k] || null }))
     });
     return api;
